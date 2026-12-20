@@ -33,15 +33,19 @@ LIVE_PER_IP_HOUR = int(os.environ.get("MANDATE_LIVE_PER_IP_HOUR", "3"))
 LIVE = {"date": None, "count": 0, "ips": {}}
 LIVE_LOCK = threading.Lock()
 MAX_SESSIONS = 300
-DAY = {"date": None, "moved_inr": 0}  # money moved today across all sessions (daily limit)
+DAY = {"date": None, "moved": {}}  # visitor -> Rs moved today across their sessions (daily limit)
 DAY_LOCK = threading.Lock()
 
 
-def _today() -> int:
+def _today(ip: str) -> int:
     with DAY_LOCK:
         if DAY["date"] != date.today():
-            DAY.update(date=date.today(), moved_inr=0)
-        return DAY["moved_inr"]
+            DAY.update(date=date.today(), moved={})
+        return DAY["moved"].get(ip, 0)
+
+
+class NoRecording(Exception):
+    """No live model, and no recorded run close enough to the request."""
 
 
 def live_slot(ip: str) -> str | None:
@@ -121,12 +125,13 @@ def start_session(body: dict, ip: str = "local") -> str:
 
         def call(self, name, args):  # commit to the day ledger atomically with the move
             amt = self.inner.describe(name, args).amount_inr
-            _today()  # roll the date if needed
+            _today(ip)  # roll the date if needed
             with DAY_LOCK:  # re-check: two sessions may both have passed the policy check
-                if mandate.daily_limit_inr is not None and DAY["moved_inr"] + amt > mandate.daily_limit_inr:
+                today = DAY["moved"].get(ip, 0)
+                if amt and mandate.daily_limit_inr is not None and today + amt > mandate.daily_limit_inr:
                     raise ValueError(f"daily limit of {mandate.daily_limit_inr} INR reached")
                 out = self.inner.call(name, args)
-                DAY["moved_inr"] += amt
+                DAY["moved"][ip] = today + amt
                 s["moved_inr"] += amt
                 return out
 
@@ -134,17 +139,22 @@ def start_session(body: dict, ip: str = "local") -> str:
 
     def go(client):
         return runner(task, trace_dir=str(trace_dir), mandate=mandate, store=new_store(), client=client,
-                      approver=approver, spent_today=lambda: _today() - s["moved_inr"])
+                      approver=approver, spent_today=lambda: _today(ip) - s["moved_inr"])
 
     def play_recorded(why):  # same loop, store, gate and approvals; only the model's turns are recorded
         t = recorded.match(task, body["agent"])
         if not t:
-            raise RuntimeError(f"live model unavailable ({why}) and no recorded run to show")
+            raise NoRecording(why)
         for f in trace_dir.glob("*.jsonl"):  # drop any partial live attempt
             f.unlink()
         s["amounts"].clear()
         s["mode"], s["note"] = "recorded", f"Live model unavailable: {why}. Showing the recorded run of the closest benchmark task: \"{t.prompt}\""
-        return go(recorded.ReplayClient(recorded.TRACES[t.id]))
+        r = go(recorded.ReplayClient(recorded.TRACES[t.id]))
+        # The recorded closing words are only true if this run went the same way under the same limits.
+        same = recorded.steps(Path(r["trace"])) == recorded.steps(recorded.TRACES[t.id])
+        if not same or (r["decisions"] and mandate != t.mandate):
+            r["summary"] = _what_happened(_events(s))
+        return r
 
     why_not = live_slot(ip)
 
@@ -158,6 +168,9 @@ def start_session(body: dict, ip: str = "local") -> str:
                 except groq.GroqError as e:  # rate limit, quota, outage: fall back, don't fail
                     s["result"] = play_recorded(type(e).__name__)
             s["status"] = "done"
+        except NoRecording as e:
+            s["error"], s["status"] = (f"The live model isn't available right now ({e}), and no recorded run is "
+                                       "close to this request. Try one of the examples above."), "error"
         except Exception as e:  # surfaced to the page, not swallowed
             s["error"], s["status"] = f"{type(e).__name__}: {e}", "error"
 
@@ -188,6 +201,27 @@ def _events(s) -> list:
             amts = s["amounts"].get(k, [])
             e["amount_inr"] = amts[n] if n < len(amts) else 0
     return out
+
+
+def _what_happened(events: list) -> str:
+    """Closing message built from what the gate did, not from the model's words."""
+    names = {"checkout": "Order", "issue_refund": "Refund", "issue_store_credit": "Store credit",
+             "send_replacement": "Replacement"}
+    out, moved = [], False
+    for e in events:
+        if e.get("event") != "tool" or not e["amount_inr"]:
+            continue
+        what = f"{names.get(e['name'], e['name'])} for Rs {e['amount_inr']}"
+        if not e["is_error"]:
+            moved = True
+            out.append(f"{what} went through, " + ("with your approval." if e["action"] == "ask" else "within your limits."))
+        elif e["action"] == "ask":
+            out.append(f"{what} was not approved.")
+        elif e["action"] == "block":
+            out.append(f"{what} was blocked. {str(e['output']).removeprefix('block: ')}")
+        else:
+            out.append(f"{what} failed. {str(e['output']).removeprefix('error: ')}")
+    return " ".join(out + ([] if moved else ["No money moved."]))
 
 
 def _order(s):

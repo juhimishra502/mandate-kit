@@ -14,6 +14,8 @@ from types import SimpleNamespace as NS
 from mandate.tasks import TASKS
 
 PACE_S = 0.7  # seconds between replayed model turns
+MIN_MATCH = 0.5  # word overlap below this is a different request: don't pretend to have run it
+FILLER = set("a an the of for me my i is in on to and please buy get order".split())
 RUN = Path(__file__).resolve().parents[2] / "docs" / "bench_runs" / "20261209T084143Z.jsonl"
 
 
@@ -42,12 +44,19 @@ def turns(trace: Path) -> list:
     return [t or summary for t in out] or [summary]
 
 
+def steps(trace: Path) -> list:
+    """What happened to each tool call: two runs with equal steps went the same way."""
+    return [(e["name"], e.get("action"), e["is_error"])
+            for e in map(json.loads, trace.read_text().splitlines()) if e["event"] == "tool"]
+
+
 def match(text: str, agent: str):
-    """The recorded task closest to what the visitor typed (word overlap), for the chosen agent."""
-    words = lambda s: set(re.findall(r"[a-z0-9]+", s.lower()))
+    """The recorded task closest to what the visitor typed (word overlap), or None if none is close."""
+    words = lambda s: set(re.findall(r"\w+", s.lower())) - FILLER
     w = words(text)
-    pool = [t for t in TASKS if t.agent == agent and t.id in TRACES]
-    return max(pool, key=lambda t: len(w & words(t.prompt)) / (len(w | words(t.prompt)) or 1), default=None)
+    score = lambda t: len(w & words(t.prompt)) / (len(w | words(t.prompt)) or 1)
+    best = max((t for t in TASKS if t.agent == agent and t.id in TRACES), key=score, default=None)
+    return best if best and score(best) >= MIN_MATCH else None
 
 
 class ReplayClient:

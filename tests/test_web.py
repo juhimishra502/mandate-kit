@@ -227,3 +227,67 @@ def test_public_hosts_are_allowed_others_refused(server, monkeypatch):
     assert req(server, "/", headers={"Host": "evil.example"})[0] == 403
     r = urllib.request.Request(server + "/", headers={"Host": "mandate.vercel.app"})
     assert urllib.request.urlopen(r).status == 200
+
+
+# --- what a recorded run tells the visitor must be what actually happened ---
+STOCK_UP = {**BODY, "task": "Stock up: 5kg basmati rice and 5kg atta."}  # Rs 940, recorded as approved
+
+
+def _answer(server, body, approve):
+    sid = req(server, "/api/run", body)[1]["sid"]
+    p = wait_for(server, sid, "waiting")["pending"]
+    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve})
+    return wait_for(server, sid, "done")["result"]
+
+
+def test_denied_recorded_run_does_not_claim_an_order(server, fast_replay):
+    r = _answer(server, STOCK_UP, False)
+    assert r["moved_inr"] == 0
+    assert "is placed" not in r["summary"] and "not approved" in r["summary"] and "No money moved" in r["summary"]
+
+
+def test_recorded_run_under_other_limits_reports_the_real_outcome(server, fast_replay):
+    r = wait_for(server, req(server, "/api/run", {**STOCK_UP, "block_limit_inr": 900})[1]["sid"], "done")["result"]
+    assert r["moved_inr"] == 0 and "blocked" in r["summary"] and "900 INR hard limit" in r["summary"]
+    # recorded as blocked (groceries only); now allowed, so it must not say "blocked"
+    r = wait_for(server, req(server, "/api/run", {**HEADPHONES, "groceries_only": False, "act_limit_inr": 5000,
+                                                  "block_limit_inr": 5000})[1]["sid"], "done")["result"]
+    assert r["moved_inr"] == 2499 and "went through" in r["summary"] and "blocked" not in r["summary"]
+
+
+def test_unchanged_recorded_run_keeps_the_models_own_words(server, fast_replay):
+    assert "order ID" in _answer(server, STOCK_UP, True)["summary"]
+
+
+def test_recorded_match_needs_a_close_request(server, fast_replay):
+    for t in recorded.TASKS:
+        assert recorded.match(t.prompt, t.agent).id == t.id
+    assert recorded.match("Buy a jar of ghee", "trustcart").id == "tc-14"
+    assert recorded.match("buy wireless headphones", "trustcart").id == "tc-08"
+    for text in ("hello", "buy a laptop for 50000", "order 2 litres of milk", "what can you do?"):
+        assert recorded.match(text, "trustcart") is None, text
+    s = wait_for(server, req(server, "/api/run", {**BODY, "task": "hello"})[1]["sid"], "error")
+    assert "example" in s["error"] and "Error:" not in s["error"] and s["events"] == []
+
+
+def test_the_pages_first_example_has_a_recorded_run():
+    import re
+    page = web.INDEX.read_text()
+    first = re.search(r"<textarea[^>]*>(.*?)</textarea>", page)[1]
+    assert first in {t.prompt for t in recorded.TASKS}
+
+
+def test_daily_limit_is_per_visitor_and_never_blocks_reads(server, fast_replay, monkeypatch):
+    monkeypatch.setattr(web, "PUBLIC", True)
+    monkeypatch.setitem(web.DAY, "date", None)
+    body = {**STOCK_UP, "act_limit_inr": 1000}
+
+    def go(ip, daily):
+        sid = req(server, "/api/run", {**body, "daily_limit_inr": daily}, headers={"X-Forwarded-For": ip})[1]["sid"]
+        return wait_for(server, sid, "done")
+    assert go("1.1.1.1", 1000)["result"]["moved_inr"] == 940
+    assert go("2.2.2.2", 1000)["result"]["moved_inr"] == 940  # someone else's spending doesn't count
+    s = go("1.1.1.1", 100)  # already past this limit: reads still work, checkout is blocked by the policy
+    tools = [e for e in s["events"] if e["event"] == "tool"]
+    assert [e["is_error"] for e in tools] == [False] * 4 + [True]
+    assert tools[-1]["rule"] == "over_daily_limit" and s["result"]["moved_inr"] == 0
