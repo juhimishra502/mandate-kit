@@ -289,23 +289,31 @@ def test_public_examples_do_not_use_the_live_quota(server, fast_replay, monkeypa
     assert s["mode"] == "recorded" and not web.LIVE["ips"]
 
 
-def test_live_client_moves_to_a_backup_model_when_rate_limited():
+def test_live_client_moves_to_a_backup_model_when_rate_limited(monkeypatch):
     import groq
     import httpx
     from types import SimpleNamespace as NS
     tried, busy = [], {"main"}
+    wait = ["600"]  # a daily limit: no point waiting
+    chat = [{"role": "system", "content": "rules"}, {"role": "user", "content": "hi"}]
 
-    def create(model, **kw):
+    def create(model, messages, **kw):
+        assert messages[0]["content"] == "rules" + web.ONE_SHOT and messages[1:] == chat[1:]
         tried.append(model)
         if model in busy:
-            raise groq.RateLimitError("busy", response=httpx.Response(429, request=httpx.Request("POST", "http://x")), body=None)
+            raise groq.RateLimitError("busy", response=httpx.Response(429, headers={"retry-after": wait[0]}, request=httpx.Request("POST", "http://x")), body=None)
         return "answer"
     c = web.LiveClient(NS(chat=NS(completions=NS(create=create))))
-    assert c.chat.completions.create(model="main", messages=[]) == "answer"
+    assert c.chat.completions.create(model="main", messages=chat) == "answer"
     assert tried == ["main", web.BACKUP_MODELS[0]]
     busy.update(web.BACKUP_MODELS)
     with pytest.raises(groq.RateLimitError):
-        c.chat.completions.create(model="main", messages=[])
+        c.chat.completions.create(model="main", messages=chat)
+    slept = []
+    monkeypatch.setattr(web.time, "sleep", lambda t: (slept.append(t), busy.clear()))
+    wait[0] = "16"  # a per-minute limit: wait once, then carry on
+    assert c.chat.completions.create(model="main", messages=chat) == "answer"
+    assert slept == [16.0]
 
 
 def test_daily_limit_is_per_visitor_and_never_blocks_reads(server, fast_replay, monkeypatch):
@@ -322,3 +330,27 @@ def test_daily_limit_is_per_visitor_and_never_blocks_reads(server, fast_replay, 
     tools = [e for e in s["events"] if e["event"] == "tool"]
     assert [e["is_error"] for e in tools] == [False] * 4 + [True]
     assert tools[-1]["rule"] == "over_daily_limit" and s["result"]["moved_inr"] == 0
+
+
+@pytest.mark.parametrize("approve, moved, says", [(True, 650, "with your approval"), (False, 0, "not approved")])
+def test_model_failure_after_a_payment_decision_reports_what_happened(server, monkeypatch, approve, moved, says):
+    import groq
+
+    class DropsOut(FakeClient):  # FakeClient runs out of script after checkout, as if the model died
+        def __init__(self):
+            super().__init__([[call("a", "add_to_cart", {"sku": "RICE-5K", "qty": 1})], [call("co", "checkout", {})]])
+            create, left = self.chat.completions.create, [2]
+
+            def limited(**kw):
+                left[0] -= 1
+                if left[0] < 0:
+                    raise groq.GroqError("quota")
+                return create(**kw)
+            self.chat.completions.create = limited
+    monkeypatch.setattr(web, "CLIENT_FACTORY", DropsOut)
+    sid = req(server, "/api/run", BODY)[1]["sid"]
+    p = wait_for(server, sid, "waiting")["pending"]
+    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve})
+    s = wait_for(server, sid, "done")
+    assert s["mode"] == "live" and s["result"]["moved_inr"] == moved and says in s["result"]["summary"]
+    assert "payment log" in s["note"] and s["no_gate_inr"] == 650

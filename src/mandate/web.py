@@ -31,7 +31,15 @@ PUBLIC_HOSTS = {h.strip() for h in os.environ.get("MANDATE_PUBLIC_HOST", "").spl
 LIVE_PER_DAY = int(os.environ.get("MANDATE_LIVE_PER_DAY", "50"))  # free Groq tier ~ 60 runs/day
 LIVE_PER_IP_HOUR = int(os.environ.get("MANDATE_LIVE_PER_IP_HOUR", "3"))
 # Each free-tier model has its own quota (100 calls/day, 8k tokens/min): when one is busy, use the next.
-BACKUP_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
+# gpt-oss-20b was tried too, but it often returned blank or unparseable answers.
+BACKUP_MODELS = ("openai/gpt-oss-120b",)
+MAX_WAIT_S = 20  # longest pause when every model is rate limited
+# Demo only (the benchmark prompt stays as it was run): visitors can't answer a "shall I check out?".
+ONE_SHOT = (" The user cannot reply, so never ask them to confirm. If they asked you to buy something, finish by "
+            "calling checkout yourself: the system asks for their approval when it is needed. Items cannot be removed "
+            "from the cart, so if they gave a budget, add up the prices and choose what fits before adding anything, "
+            "and never check out a cart that is over it. If they did not ask "
+            "for anything you can do, just say what you can do. Answer in two or three plain sentences, no tables.")
 LIVE = {"date": None, "count": 0, "ips": {}}
 LIVE_LOCK = threading.Lock()
 MAX_SESSIONS = 300
@@ -80,14 +88,21 @@ class LiveClient:
         self.groq = groq_client or groq.Groq(max_retries=0)
         self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
 
-    def _create(self, model, **kw):
+    def _create(self, model, messages, **kw):
+        system, *rest = messages
+        messages = [{**system, "content": system["content"] + ONE_SHOT}, *rest]
         models = [model, *(m for m in BACKUP_MODELS if m != model)]
-        for m in models:
-            try:
-                return self.groq.chat.completions.create(model=m, **kw)
-            except groq.RateLimitError as e:
-                busy = e
-        raise busy
+        for attempt in range(4):
+            waits = []
+            for m in models:
+                try:
+                    return self.groq.chat.completions.create(model=m, messages=messages, **kw)
+                except groq.RateLimitError as e:
+                    busy = e
+                    waits.append(float(e.response.headers.get("retry-after", 60)))
+            if attempt == 3 or min(waits) > MAX_WAIT_S:
+                raise busy
+            time.sleep(min(waits))  # per-minute limits clear in seconds
 
 
 def _int(v, name):
@@ -179,6 +194,16 @@ def start_session(body: dict, ip: str = "local") -> str:
             r["summary"] = _what_happened(_events(s))
         return r
 
+    def finished_without_model():
+        """If the gate already ruled on a payment, that run is the answer: report it, never replay over it."""
+        money = [e for e in _events(s) if e.get("event") == "tool" and e["amount_inr"]]
+        if not money:
+            return None
+        s["note"] = "This was a live AI run. The AI dropped out at the end, so the closing message comes from the payment log."
+        return {"summary": _what_happened(money), "moved_inr": s["moved_inr"],
+                "orders": [e["output"] for e in money if not e["is_error"]],
+                "trace": str(next(trace_dir.glob("*.jsonl")))}
+
     example = recorded.match(task, body["agent"])
     if PUBLIC and example and example.prompt == task.strip():  # keep the live quota for visitors' own requests
         why_not = EXAMPLE_NOTE
@@ -194,7 +219,7 @@ def start_session(body: dict, ip: str = "local") -> str:
                     s["result"] = go(CLIENT_FACTORY() if CLIENT_FACTORY else LiveClient())
                 except groq.GroqError as e:  # rate limit, quota, outage: fall back, don't fail
                     print(f"live run failed: {type(e).__name__}", flush=True)
-                    s["result"] = play_recorded("The free AI plan is busy right now." if isinstance(e, groq.RateLimitError)
+                    s["result"] = finished_without_model() or play_recorded("The free AI plan is busy right now." if isinstance(e, groq.RateLimitError)
                                                 else "The live AI had an error.")
             s["status"] = "done"
         except NoRecording as e:

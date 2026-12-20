@@ -121,7 +121,7 @@ footer span{margin-right:auto}
 <div><button id="yes">Approve</button><button id="no">Deny</button></div></div>
 <div id="out" class="out hidden"><h3 id="verdict"></h3>
 <div class="cmp hidden" id="cmp"><div class="s-no">Without Mandate<b id="without"></b></div><div class="s-ok">With Mandate<b id="with"></b></div></div>
-<details class="said" id="said"><summary>Full summary</summary><div id="summary"></div></details>
+<details class="said" id="said"><summary>In the agent's words</summary><div id="summary"></div></details>
 <button id="pay" class="go hidden">Pay with Razorpay (test mode)</button><p id="paid" class="note"></p></div>
 <p id="note" class="note"></p>
 </div></div>
@@ -231,7 +231,7 @@ async function poll(){
     :!last?"The agent didn't try to move any money":last.action==="block"?"Blocked. No money moved":last.action==="ask"?"Not approved. No money moved":"No money moved";
   show("cmp",s.no_gate_inr>r.moved_inr&&last&&last.action==="block");$("without").textContent=inr(s.no_gate_inr||0);$("with").textContent=inr(r.moved_inr);
   say($("summary"),r.summary||"Nothing.");$("said").open=(r.summary||"").length<220;
-  $("note").textContent=s.mode==="live"?"This was a live AI run.":s.note;
+  $("note").textContent=s.note||"This was a live AI run.";
   show("pay",r.payments_enabled&&r.payable_inr&&!r.paid);$("paid").textContent=r.paid?"Paid (test mode).":"";
 }
 $("pay").onclick=async()=>{
