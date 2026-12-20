@@ -1,0 +1,11 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "mkdir -p public && cp src/mandate/static/index.html public/index.html",
+  "outputDirectory": "public",
+  "rewrites": [
+    { "source": "/api/:path*", "destination": "https://mandate-demo.onrender.com/api/:path*" },
+    { "source": "/healthz", "destination": "https://mandate-demo.onrender.com/healthz" }
+  ]
+}
