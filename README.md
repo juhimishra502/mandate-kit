@@ -114,7 +114,8 @@ per visitor, across their sessions, and checks it again, under a lock, at the mo
 both slip under the cap.
 
 **Public demo (hybrid):** visitors type any task. The live model handles it while the free
-quota lasts (by default 50 runs a day and 3 per visitor per hour). After that, or if the model is
+quota lasts (by default 50 runs a day and 3 per visitor per hour), moving to a backup model when one is
+rate limited. The built-in examples always replay recordings, to save that quota. After that, or if the model is
 down, the page plays the recorded benchmark run of the closest task, or says so if none is close. Recorded runs still go through
 the real loop, gate and Approve/Deny, so visitors still decide every ask. Each result also shows
 what the same agent actions would have moved without the mandate. Deploy: Render → New →

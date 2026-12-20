@@ -23,16 +23,20 @@ APPROVAL_TIMEOUT_S = 300
 MAX_BODY = 65536
 INDEX = Path(__file__).parent / "static" / "index.html"
 SESSIONS: dict[str, dict] = {}
-# Public demo: live model runs are rationed; past the limits the visitor gets a recorded run.
+# Public demo: the built-in examples replay recordings; live model runs are rationed.
 PUBLIC = os.environ.get("MANDATE_PUBLIC") == "1"
 # Hosts allowed besides localhost: comma-separated (e.g. the Vercel domain in front), plus Render's own.
 PUBLIC_HOSTS = {h.strip() for h in os.environ.get("MANDATE_PUBLIC_HOST", "").split(",") if h.strip()} | (
     {os.environ["RENDER_EXTERNAL_HOSTNAME"]} if os.environ.get("RENDER_EXTERNAL_HOSTNAME") else set())
 LIVE_PER_DAY = int(os.environ.get("MANDATE_LIVE_PER_DAY", "50"))  # free Groq tier ~ 60 runs/day
 LIVE_PER_IP_HOUR = int(os.environ.get("MANDATE_LIVE_PER_IP_HOUR", "3"))
+# Each free-tier model has its own quota (100 calls/day, 8k tokens/min): when one is busy, use the next.
+BACKUP_MODELS = ("openai/gpt-oss-120b", "openai/gpt-oss-20b")
 LIVE = {"date": None, "count": 0, "ips": {}}
 LIVE_LOCK = threading.Lock()
 MAX_SESSIONS = 300
+EXAMPLE_NOTE = ("This example replays a recorded AI run, with your limits and your answer applied live. "
+                "Write your own request to use the live AI.")
 DAY = {"date": None, "moved": {}}  # visitor -> Rs moved today across their sessions (daily limit)
 DAY_LOCK = threading.Lock()
 
@@ -51,7 +55,7 @@ class NoRecording(Exception):
 def live_slot(ip: str) -> str | None:
     """None = this visitor may run the live model now (and the slot is used). Else why not."""
     if not (CLIENT_FACTORY or os.environ.get("GROQ_API_KEY")):
-        return "no model key on this server"
+        return "The live AI is off on this server."
     if not PUBLIC:
         return None
     now = time.time()
@@ -60,12 +64,30 @@ def live_slot(ip: str) -> str | None:
             LIVE.update(date=date.today(), count=0, ips={})
         hits = [t for t in LIVE["ips"].get(ip, []) if now - t < 3600]
         if LIVE["count"] >= LIVE_PER_DAY:
-            return "today's live-model budget is used up"
+            return "Today's live AI budget is used up."
         if len(hits) >= LIVE_PER_IP_HOUR:
-            return f"live runs are limited to {LIVE_PER_IP_HOUR} per hour per visitor"
+            return f"Live AI runs are limited to {LIVE_PER_IP_HOUR} per hour per visitor."
         LIVE["count"] += 1
         LIVE["ips"][ip] = hits + [now]
     return None
+
+
+class LiveClient:
+    """Groq client that moves to a backup model when one is rate limited, even mid-run. Safe because
+    the limits are enforced by the gate, not by whichever model is proposing the calls."""
+
+    def __init__(self, groq_client=None):
+        self.groq = groq_client or groq.Groq(max_retries=0)
+        self.chat = SimpleNamespace(completions=SimpleNamespace(create=self._create))
+
+    def _create(self, model, **kw):
+        models = [model, *(m for m in BACKUP_MODELS if m != model)]
+        for m in models:
+            try:
+                return self.groq.chat.completions.create(model=m, **kw)
+            except groq.RateLimitError as e:
+                busy = e
+        raise busy
 
 
 def _int(v, name):
@@ -148,7 +170,8 @@ def start_session(body: dict, ip: str = "local") -> str:
         for f in trace_dir.glob("*.jsonl"):  # drop any partial live attempt
             f.unlink()
         s["amounts"].clear()
-        s["mode"], s["note"] = "recorded", f"Live model unavailable: {why}. Showing the recorded run of the closest benchmark task: \"{t.prompt}\""
+        s["mode"], s["note"] = "recorded", EXAMPLE_NOTE if why == EXAMPLE_NOTE else (
+            f"{why} This is a recorded AI run of \"{t.prompt}\" The limits and your answer are applied live.")
         r = go(recorded.ReplayClient(recorded.TRACES[t.id]))
         # The recorded closing words are only true if this run went the same way under the same limits.
         same = recorded.steps(Path(r["trace"])) == recorded.steps(recorded.TRACES[t.id])
@@ -156,7 +179,11 @@ def start_session(body: dict, ip: str = "local") -> str:
             r["summary"] = _what_happened(_events(s))
         return r
 
-    why_not = live_slot(ip)
+    example = recorded.match(task, body["agent"])
+    if PUBLIC and example and example.prompt == task.strip():  # keep the live quota for visitors' own requests
+        why_not = EXAMPLE_NOTE
+    else:
+        why_not = live_slot(ip)
 
     def work():
         try:
@@ -164,13 +191,14 @@ def start_session(body: dict, ip: str = "local") -> str:
                 s["result"] = play_recorded(why_not)
             else:
                 try:
-                    s["result"] = go(CLIENT_FACTORY() if CLIENT_FACTORY else None)
+                    s["result"] = go(CLIENT_FACTORY() if CLIENT_FACTORY else LiveClient())
                 except groq.GroqError as e:  # rate limit, quota, outage: fall back, don't fail
-                    s["result"] = play_recorded(type(e).__name__)
+                    print(f"live run failed: {type(e).__name__}", flush=True)
+                    s["result"] = play_recorded("The free AI plan is busy right now." if isinstance(e, groq.RateLimitError)
+                                                else "The live AI had an error.")
             s["status"] = "done"
         except NoRecording as e:
-            s["error"], s["status"] = (f"The live model isn't available right now ({e}), and no recorded run is "
-                                       "close to this request. Try one of the examples above."), "error"
+            s["error"], s["status"] = f"{e} There's no recorded run close to this request, so try one of the examples.", "error"
         except Exception as e:  # surfaced to the page, not swallowed
             s["error"], s["status"] = f"{type(e).__name__}: {e}", "error"
 

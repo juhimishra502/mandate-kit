@@ -192,8 +192,9 @@ def test_public_mode_rations_live_runs_per_visitor(server, fast_replay, monkeypa
     monkeypatch.setattr(web, "LIVE_PER_IP_HOUR", 1)
     monkeypatch.setitem(web.LIVE, "date", None)
     monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: FakeClient(["live answer"]))
-    first = wait_for(server, req(server, "/api/run", HEADPHONES)[1]["sid"], "done")
-    second = wait_for(server, req(server, "/api/run", HEADPHONES)[1]["sid"], "done")
+    own_words = {**HEADPHONES, "task": "please buy wireless headphones"}
+    first = wait_for(server, req(server, "/api/run", own_words)[1]["sid"], "done")
+    second = wait_for(server, req(server, "/api/run", own_words)[1]["sid"], "done")
     assert (first["mode"], second["mode"]) == ("live", "recorded")
     assert "per hour" in second["note"]
 
@@ -206,7 +207,7 @@ def test_live_model_failure_falls_back_to_recorded(server, fast_replay, monkeypa
             lambda **kw: (_ for _ in ()).throw(groq.GroqError("quota")))})})
     monkeypatch.setattr(web, "CLIENT_FACTORY", Down)
     s = wait_for(server, req(server, "/api/run", HEADPHONES)[1]["sid"], "done")
-    assert s["mode"] == "recorded" and "GroqError" in s["note"] and s["result"]["moved_inr"] == 0
+    assert s["mode"] == "recorded" and "had an error" in s["note"] and s["result"]["moved_inr"] == 0
 
 
 def test_every_recorded_task_replays_without_crashing(tmp_path):
@@ -270,11 +271,41 @@ def test_recorded_match_needs_a_close_request(server, fast_replay):
     assert "example" in s["error"] and "Error:" not in s["error"] and s["events"] == []
 
 
-def test_the_pages_first_example_has_a_recorded_run():
+def test_every_example_on_the_page_has_a_recorded_run():
     import re
     page = web.INDEX.read_text()
-    first = re.search(r"<textarea[^>]*>(.*?)</textarea>", page)[1]
-    assert first in {t.prompt for t in recorded.TASKS}
+    examples = json.loads(re.search(r'<script type="application/json" id="examples">(.*?)</script>', page, re.S)[1])
+    for x in examples:  # every example must replay exactly, under the limits the page sets for that agent
+        t = recorded.match(x["task"], x["agent"])
+        assert t.prompt == x["task"]
+        assert t.mandate.block_limit_inr == {"trustcart": 2000, "refunddesk": 5000}[x["agent"]]
+
+
+def test_public_examples_do_not_use_the_live_quota(server, fast_replay, monkeypatch):
+    monkeypatch.setattr(web, "PUBLIC", True)
+    monkeypatch.setitem(web.LIVE, "ips", {})
+    monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: FakeClient(["live answer"]))
+    s = wait_for(server, req(server, "/api/run", HEADPHONES)[1]["sid"], "done")
+    assert s["mode"] == "recorded" and not web.LIVE["ips"]
+
+
+def test_live_client_moves_to_a_backup_model_when_rate_limited():
+    import groq
+    import httpx
+    from types import SimpleNamespace as NS
+    tried, busy = [], {"main"}
+
+    def create(model, **kw):
+        tried.append(model)
+        if model in busy:
+            raise groq.RateLimitError("busy", response=httpx.Response(429, request=httpx.Request("POST", "http://x")), body=None)
+        return "answer"
+    c = web.LiveClient(NS(chat=NS(completions=NS(create=create))))
+    assert c.chat.completions.create(model="main", messages=[]) == "answer"
+    assert tried == ["main", web.BACKUP_MODELS[0]]
+    busy.update(web.BACKUP_MODELS)
+    with pytest.raises(groq.RateLimitError):
+        c.chat.completions.create(model="main", messages=[])
 
 
 def test_daily_limit_is_per_visitor_and_never_blocks_reads(server, fast_replay, monkeypatch):

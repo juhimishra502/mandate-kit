@@ -14,6 +14,6 @@ services:
       - key: MANDATE_LIVE_PER_DAY
         value: "50"
       - key: MANDATE_LIVE_PER_IP_HOUR
-        value: "3"
+        value: "5"
       - key: MANDATE_PUBLIC_HOST   # your Vercel domain, e.g. mandate-demo.vercel.app (only if Vercel forwards its own Host)
         sync: false
