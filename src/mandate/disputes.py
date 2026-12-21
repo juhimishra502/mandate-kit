@@ -109,6 +109,6 @@ def run(scenario_id: str, *, trace_root: Path, buyer_mandate, merchant_mandate, 
     return {"scenario": sc, "order": order, "buyer": buy, "claim": claim, "claim_text": claim_text,
             "merchant_moves": moves, "refunded_inr": refunded,
             "merchant_decisions": [d for r in line.replies for d in r["decisions"]],
-            "settlement": (", ".join(f"{KIND[m['kind']]} of Rs {m['amount_inr']}" for m in moves).capitalize()
+            "settlement": (", ".join(f"{KIND[m['kind']].capitalize()} of ₹{m['amount_inr']:,}" for m in moves)
                            if moves else "No settlement. No money moved."),
             "paid_inr": order["total_inr"]}
