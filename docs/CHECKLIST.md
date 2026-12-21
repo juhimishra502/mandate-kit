@@ -33,8 +33,8 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
 
 ## P3
 - [x] Event taxonomy + privacy-light analytics; approval A/B infrastructure
-- [ ] README, social metadata, portfolio + resume copy
+- [x] README, social metadata, portfolio + resume copy (resume PDF on the Desktop not regenerated)
 
 ## Ship
-- [ ] Tests green, CI green, merged to `main`, Render healthy, live flows verified at 375/390/768/1280/1440
-- [ ] Public repo synced
+- [~] Tests green (156), merged to `main`, Render healthy, live flows verified in Chrome at all five widths. CI docker job red until the smoke-test cookie fix is pushed (needs `workflow` token scope). Was:, Render healthy, live flows verified at 375/390/768/1280/1440
+- [x] Public repo synced (`local/sync_public.sh`)
