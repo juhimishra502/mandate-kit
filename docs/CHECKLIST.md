@@ -60,4 +60,8 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
 - [x] Page renders with labelled sample data while the server is down (tested behind a proxy)
 
 ## P2
+- [x] Fast first load at `juhimishra.netlify.app/mandate/`. Measured with the server asleep: readable in 2.8 s, first demo step done in 23.8 s
+- [x] Deployed (Render, Netlify), public repo synced and tested from a fresh clone (298 tests), portfolio and web resume updated
+- [ ] After each app deploy: `local/sync_shell.sh`, then push the portfolio, so the static page matches the API
+- [ ] Resume PDF not regenerated
 - [x] Docs and README reviewed; unsourced survey figure replaced with cited ones
