@@ -81,6 +81,13 @@ request.
   limits stopped the repeated multi-model runs, so treat the results as a smoke test, not a rate.
 - **The no-gate baseline is a replay, not a live run.** It assumes the model would propose the same
   calls if nothing blocked it.
+- **My first scorer was too generous.** It counted a task as correct whenever money moved under the
+  expected rule, so buying ghee for a honey request would have passed. The strict scorer checks the
+  ledger (item, quantity, order, amount) against an expected transaction. Re-scoring v1 left the
+  result at 26/28, so the bug was real but no result changed. Regression tests now pin it.
+- **Rules in the prompt also covered budgets, the agent could retry after a "no", and the audit said
+  "approved" before anything ran.** All three moved into code (`over_task_budget`, `denied_earlier`,
+  `executed`), each with tests.
 - **No real users yet,** so the approval UX (how much context to show, how quickly people approve)
   is untested.
 

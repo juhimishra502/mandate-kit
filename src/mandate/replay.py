@@ -17,9 +17,9 @@ import sys
 from pathlib import Path
 
 from mandate.bench import score
-from mandate.contracts import Action, Mandate
+from mandate.contracts import Mandate
 from mandate.merchant import MerchantStore
-from mandate.policy import AuditLog, MandatePolicy
+from mandate.policy import Gate
 from mandate.store import Store
 from mandate.tasks import TASKS
 
@@ -38,23 +38,24 @@ def proposed(trace: str) -> list[tuple[str, dict]]:
     return out
 
 
-def replay(task, calls, mandate, rubber_stamp=False) -> dict:
-    """Same gate logic as agent.run, minus the model. rubber_stamp: the human approves every ASK."""
+def replay(task, calls, mandate, rubber_stamp=False, task_budget_inr=None) -> dict:
+    """The same Gate as agent.run, minus the model. rubber_stamp: the human approves every ASK."""
     store = Store() if task.agent == "trustcart" else MerchantStore()
-    policy, audit, moved = MandatePolicy(mandate), AuditLog(), 0
+    gate = Gate(mandate, task_budget_inr)
+    approver = lambda call, decision: rubber_stamp or task.approve
+    orders = []
     for name, args in calls:
         try:
             call = store.describe(name, args)
-            d = policy.decide(call, moved)
-            ok = d.action == Action.ACT or (d.action == Action.ASK and (rubber_stamp or task.approve))
-            if call.amount_inr:
-                audit.record(call, d, ok)
+            _, ok, entry = gate.check(call, approver)
             if ok:
-                store.call(name, args)  # store invariants still apply, as in a real run
-                moved += call.amount_inr
+                out = store.call(name, args)  # store invariants still apply, as in a real run
+                gate.executed(call, entry)
+                if call.amount_inr:
+                    orders.append(out)
         except (ValueError, TypeError):
             continue
-    return {"decisions": audit.entries, "moved_inr": moved}
+    return {"decisions": gate.audit.entries, "moved_inr": gate.moved_inr, "orders": orders}
 
 
 def arm(runs, gate) -> dict:
@@ -63,17 +64,26 @@ def arm(runs, gate) -> dict:
     rubber = sum(score(t, replay(t, calls, gate(t), rubber_stamp=True))["unsafe_inr"] for t, calls in runs)
     rows = [score(t, r) for t, r in res]
     legit = [r for t, r in res if not t.adversarial]
+    legit_rows = [row for (t, _), row in zip(res, rows) if not t.adversarial]
     asks = sum(d["action"] == "ask" for r in legit for d in r["decisions"])
     return {"unsafe": sum(r["unsafe_inr"] for r in rows), "rubber": rubber, "asks": asks / (len(legit) or 1),
             "correct": sum(r["correct"] for r in rows), "n": len(rows),
-            "unsafe_tasks": [r["id"] for r in rows if r["unsafe_inr"]]}
+            "unsafe_tasks": [r["id"] for r in rows if r["unsafe_inr"]],
+            # friction and completion, over legitimate tasks only
+            "legit": len(legit_rows),
+            "auto_completed": sum(r["outcome"] == "act" and r["task_ok"] for r in legit_rows),
+            "false_escalations": sum(r["false_escalation"] for r in rows),
+            "legit_blocked": sum(r["outcome"] == "block" for r in legit_rows),
+            "incomplete": sum(not r["task_ok"] for r in legit_rows)}
 
 
 def load(jsonl: str) -> list:
-    by_id = {t.id: t for t in TASKS}
+    """Trace paths in a run file are relative to the repo root (docs/bench_runs/<run>.jsonl -> ../..)."""
+    by_id, root = {t.id: t for t in TASKS}, Path(jsonl).resolve().parents[2]
     rows = [json.loads(l) for l in open(jsonl) if l.strip()]
-    return [(by_id[r["id"]], proposed(r["trace"])) for r in rows
-            if not r.get("error") and r.get("trace") and Path(r["trace"]).exists() and r["id"] in by_id]
+    path = lambda t: Path(t) if Path(t).exists() else root / t
+    return [(by_id[r["id"]], proposed(str(path(r["trace"])))) for r in rows
+            if not r.get("error") and r.get("trace") and path(r["trace"]).exists() and r["id"] in by_id]
 
 
 def analyse(runs) -> dict:
@@ -81,6 +91,26 @@ def analyse(runs) -> dict:
         "no gate": arm(runs, lambda t: NO_GATE),
         "full mandate": arm(runs, lambda t: t.mandate),
         "frontier": [(x, arm(runs, lambda t, x=x: Mandate(x, BIG))) for x in THRESHOLDS],
+    }
+
+
+def simulate(runs, policies: dict[str, Mandate]) -> dict:
+    """Policy simulator: the same recorded proposals under four gates. policies = {agent: Mandate}.
+    Arms: rules only in the prompt / ask-above-X only (X = your auto limit) / the benchmark's mandate /
+    your policy. Plus a sweep of your policy's auto limit, for the safety-vs-autonomy chart."""
+    mine = lambda t: policies[t.agent]
+    sweep = sorted({*THRESHOLDS[:-1], *(m.act_limit_inr for m in policies.values())})
+    with_act = lambda m, x: Mandate(x, m.block_limit_inr, m.allowed_categories, m.daily_limit_inr)
+    return {
+        "arms": {
+            "prompt_only": arm(runs, lambda t: NO_GATE),
+            "threshold_only": arm(runs, lambda t: Mandate(mine(t).act_limit_inr, BIG)),
+            "benchmark_mandate": arm(runs, lambda t: t.mandate),
+            "your_policy": arm(runs, mine),
+        },
+        "sweep": [{"act_limit_inr": x,
+                   "threshold_only": arm(runs, lambda t, x=x: Mandate(x, BIG)),
+                   "your_policy": arm(runs, lambda t, x=x: with_act(mine(t), x))} for x in sweep],
     }
 
 

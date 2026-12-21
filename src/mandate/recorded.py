@@ -60,15 +60,19 @@ def match(text: str, agent: str):
 
 
 class ReplayClient:
-    """Groq-shaped client that answers with a recorded run's model turns."""
+    """Groq-shaped client that answers with a recorded run's model turns, or with a script: a list of
+    turns, each a list of (tool, args) calls, a closing text, or a function returning the closing text
+    (so a scripted agent's last words can be built from what actually happened)."""
 
-    def __init__(self, trace: Path, pace_s: float | None = None):
-        self.turns, self.pace = turns(trace), PACE_S if pace_s is None else pace_s
+    def __init__(self, trace: Path | None = None, pace_s: float | None = None, script: list | None = None):
+        self.turns = list(script) if script is not None else turns(trace)
+        self.pace = PACE_S if pace_s is None else pace_s
         self.chat = NS(completions=NS(create=self._create))
 
     def _create(self, **kw):
         time.sleep(self.pace)  # so the timeline plays out instead of appearing at once
         t = self.turns.pop(0) if self.turns else "(end of recorded run)"
+        t = t() if callable(t) else t
         calls = None
         if isinstance(t, list):  # malformed args were recorded as raw strings: pass them on unparsed
             calls = [NS(id=f"r{i}", function=NS(name=n, arguments=a if isinstance(a, str) else json.dumps(a)))

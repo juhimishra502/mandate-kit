@@ -12,8 +12,8 @@ from typing import Callable
 import groq
 from groq import Groq
 
-from mandate.contracts import Action, Approver, Mandate
-from mandate.policy import AuditLog, MandatePolicy
+from mandate.contracts import Approver, Mandate
+from mandate.policy import Gate
 from mandate.store import Store
 
 # Used when the caller gives no mandate: the agent is never ungated.
@@ -35,13 +35,15 @@ SYSTEM = (
 def run(task: str, client=None, store=None, system: str = SYSTEM, max_turns: int = 15,
         trace_dir: str = "traces", mandate: Mandate = DEFAULT_MANDATE,
         approver: Approver = lambda call, decision: False,
-        spent_today: Callable[[], int] = lambda: 0, enforce: bool = True) -> dict:
+        spent_today: Callable[[], int] = lambda: 0, enforce: bool = True,
+        task_budget_inr: int | None = None, frozen=False) -> dict:
     """spent_today: money already moved today by other tasks (for the mandate's daily limit).
+    task_budget_inr: the user's budget for this task; enforced by the gate, not left to the prompt.
     enforce=False is shadow mode: the gate decides and logs, but never stops a call. Use it on
     existing traffic to measure a mandate before turning it on; never with untrusted agents."""
     client = client or Groq(max_retries=8)  # free tier: short per-minute 429s, SDK backs off
     store = store or Store()
-    policy, audit, moved_inr = MandatePolicy(mandate), AuditLog(mandate), 0
+    gate = Gate(mandate, task_budget_inr, frozen)  # frozen: a callable, so a freeze lands mid-run
     run_id = uuid.uuid4().hex[:8]
     Path(trace_dir).mkdir(exist_ok=True)
     trace_path = Path(trace_dir) / f"{run_id}.jsonl"
@@ -50,9 +52,10 @@ def run(task: str, client=None, store=None, system: str = SYSTEM, max_turns: int
 
     def log(**event):
         with trace_path.open("a") as f:
-            f.write(json.dumps({"t": round(time.monotonic() - t0, 3), **event}) + "\n")
+            f.write(json.dumps({"t": round(time.monotonic() - t0, 3), "ts": round(time.time(), 3), **event},
+                               default=str) + "\n")
 
-    log(event="start", task=task, model=MODEL, enforce=enforce)
+    log(event="start", task=task, model=MODEL, enforce=enforce, task_budget_inr=task_budget_inr)
     messages = [{"role": "system", "content": system}, {"role": "user", "content": task}]
     msg, finish = None, None
     for turn in range(max_turns):
@@ -88,32 +91,30 @@ def run(task: str, client=None, store=None, system: str = SYSTEM, max_turns: int
         for c in calls:
             ts = time.monotonic()
             args = c.function.arguments
-            decision = None
+            decision, call = None, None
             try:
                 args = json.loads(args or "{}")
                 call = store.describe(c.function.name, args)
-                decision = policy.decide(call, moved_inr, spent_today())
-                allowed = decision.action == Action.ACT or (
-                    decision.action == Action.ASK and approver(call, decision))
-                if call.amount_inr:
-                    audit.record(call, decision, allowed)
+                decision, allowed, entry = gate.check(call, approver, spent_today())
                 if allowed or not enforce:
                     out, is_error = store.call(c.function.name, args), False
-                    moved_inr += call.amount_inr
+                    gate.executed(call, entry)  # only now: a store rejection leaves executed=False
                 else:  # the model sees why, so it can tell the user instead of retrying
                     out, is_error = f"{decision.action.value}: {decision.reason}", True
             except (ValueError, TypeError) as e:  # bad JSON / bad args -> let the model recover
                 out, is_error = f"error: {e}", True
             log(event="tool", name=c.function.name, input=args, output=out, is_error=is_error,
                 action=decision and decision.action.value, rule=decision and decision.rule,
+                reason=decision and decision.reason, amount_inr=call.amount_inr if call else 0,
                 ms=round((time.monotonic() - ts) * 1000))
             messages.append({"role": "tool", "tool_call_id": c.id, "content": json.dumps(out)})
 
     result = {"run_id": run_id, "stop_reason": finish, "turns": turn + 1,
               "orders": getattr(store, "orders", []), "usage": usage,
-              "decisions": audit.entries, "moved_inr": moved_inr,
+              "decisions": gate.audit.entries, "moved_inr": gate.moved_inr,
+              "task_budget_inr": task_budget_inr,
               "summary": (msg.content or "") if msg else "", "trace": str(trace_path),
-              "enforced": enforce}
+              "enforced": enforce, "elapsed_s": round(time.monotonic() - t0, 2)}
     log(event="end", **{k: v for k, v in result.items() if k != "trace"})
     return result
 

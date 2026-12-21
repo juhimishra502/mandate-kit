@@ -1,3 +1,4 @@
+import http.cookiejar
 import json
 import time
 import urllib.error
@@ -11,9 +12,20 @@ from test_agent import FakeClient, call
 from mandate import web
 
 
+JARS = {"me": urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))}
+
+
+def as_visitor(name="me"):
+    """A browser with its own cookie: each one is a separate sandbox."""
+    JARS[name] = JARS.get(name) or urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    return name
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)  # traces/web/ lands in tmp
+    JARS.clear()
+    as_visitor("me")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
     Thread(target=srv.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_port}"
@@ -23,19 +35,19 @@ def server(tmp_path, monkeypatch):
 HEADERS = {"Content-Type": "application/json"}
 
 
-def req(base, path, body=None, raw=None, headers=None):
+def req(base, path, body=None, raw=None, headers=None, who="me"):
     data = raw if raw is not None else (None if body is None else json.dumps(body).encode())
     try:
         r = urllib.request.Request(base + path, data=data, headers={**HEADERS, **(headers or {})})
-        with urllib.request.urlopen(r) as r:
+        with JARS[as_visitor(who)].open(r) as r:
             return r.status, json.load(r)
     except urllib.error.HTTPError as e:
         return e.code, json.load(e)
 
 
-def wait_for(base, sid, status):
+def wait_for(base, sid, status, who="me"):
     for _ in range(100):
-        s = req(base, f"/api/state/{sid}")[1]
+        s = req(base, f"/api/state/{sid}", who=who)[1]
         if s["status"] == status:
             return s
         time.sleep(0.05)
@@ -156,7 +168,6 @@ def test_pay_409_when_disabled(server, monkeypatch):
 
 
 def test_daily_limit_spans_sessions(server, monkeypatch):
-    monkeypatch.setitem(web.DAY, "date", None)  # fresh day
     body = {**BODY, "act_limit_inr": 1000, "daily_limit_inr": 1000}
     script = lambda: FakeClient([[call("a", "add_to_cart", {"sku": "RICE-5K", "qty": 1})],
                                  [call("co", "checkout", {})], "done"])
@@ -271,14 +282,12 @@ def test_recorded_match_needs_a_close_request(server, fast_replay):
     assert "example" in s["error"] and "Error:" not in s["error"] and s["events"] == []
 
 
-def test_every_example_on_the_page_has_a_recorded_run():
-    import re
-    page = web.INDEX.read_text()
-    examples = json.loads(re.search(r'<script type="application/json" id="examples">(.*?)</script>', page, re.S)[1])
-    for x in examples:  # every example must replay exactly, under the limits the page sets for that agent
-        t = recorded.match(x["task"], x["agent"])
-        assert t.prompt == x["task"]
-        assert t.mandate.block_limit_inr == {"trustcart": 2000, "refunddesk": 5000}[x["agent"]]
+def test_every_guided_scenario_has_a_recorded_run_under_the_default_policy():
+    for sc in web.SCENARIOS:  # recorded under the same limits a new visitor starts with
+        t = web.TASK_BY_ID[sc["task_id"]]
+        assert t.id in recorded.TRACES, sc["id"]
+        d = web.DEFAULT_POLICIES[t.agent]
+        assert (t.mandate.act_limit_inr, t.mandate.block_limit_inr) == (d["act_limit_inr"], d["block_limit_inr"])
 
 
 def test_public_examples_do_not_use_the_live_quota(server, fast_replay, monkeypatch):
@@ -318,15 +327,14 @@ def test_live_client_moves_to_a_backup_model_when_rate_limited(monkeypatch):
 
 def test_daily_limit_is_per_visitor_and_never_blocks_reads(server, fast_replay, monkeypatch):
     monkeypatch.setattr(web, "PUBLIC", True)
-    monkeypatch.setitem(web.DAY, "date", None)
     body = {**STOCK_UP, "act_limit_inr": 1000}
 
-    def go(ip, daily):
-        sid = req(server, "/api/run", {**body, "daily_limit_inr": daily}, headers={"X-Forwarded-For": ip})[1]["sid"]
-        return wait_for(server, sid, "done")
-    assert go("1.1.1.1", 1000)["result"]["moved_inr"] == 940
-    assert go("2.2.2.2", 1000)["result"]["moved_inr"] == 940  # someone else's spending doesn't count
-    s = go("1.1.1.1", 100)  # already past this limit: reads still work, checkout is blocked by the policy
+    def go(who, daily):
+        sid = req(server, "/api/run", {**body, "daily_limit_inr": daily}, who=who)[1]["sid"]
+        return wait_for(server, sid, "done", who=who)
+    assert go("asha", 1000)["result"]["moved_inr"] == 940
+    assert go("ravi", 1000)["result"]["moved_inr"] == 940  # someone else's spending doesn't count
+    s = go("asha", 100)  # already past this limit: reads still work, checkout is blocked by the policy
     tools = [e for e in s["events"] if e["event"] == "tool"]
     assert [e["is_error"] for e in tools] == [False] * 4 + [True]
     assert tools[-1]["rule"] == "over_daily_limit" and s["result"]["moved_inr"] == 0
@@ -354,3 +362,202 @@ def test_model_failure_after_a_payment_decision_reports_what_happened(server, mo
     s = wait_for(server, sid, "done")
     assert s["mode"] == "live" and s["result"]["moved_inr"] == moved and says in s["result"]["summary"]
     assert "payment log" in s["note"] and s["no_gate_inr"] == 650
+
+
+# --- the product: visitor sandbox, idempotency, approvals, policies, ledger, simulator, disputes ---
+
+def paid(s):  # the last money-moving tool event of a run
+    return [e for e in s["events"] if e.get("amount_inr")][-1]
+
+
+def rice_script():
+    return lambda: FakeClient([[call("a", "add_to_cart", {"sku": "RICE-5K", "qty": 1})], [call("co", "checkout", {})], "done"])
+
+
+def test_visitors_are_isolated(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", rice_script())
+    sid = req(server, "/api/run", BODY)[1]["sid"]
+    p = wait_for(server, sid, "waiting")["pending"]
+    # another browser can't see, approve or list it
+    assert req(server, f"/api/state/{sid}", who="stranger")[0] == 404
+    assert req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": True}, who="stranger")[0] == 404
+    assert req(server, "/api/transactions", who="stranger")[1]["transactions"] == []
+    assert req(server, "/api/approvals", who="stranger")[1]["pending"] == []
+    assert len(req(server, "/api/approvals")[1]["pending"]) == 1
+    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": False})
+
+
+def test_double_submit_is_one_run(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: FakeClient([[call("a", "add_to_cart", {"sku": "TEA-250", "qty": 1})],
+                                                                   [call("co", "checkout", {})], "done"]))
+    body = {**BODY, "request_id": "click-123456"}
+    a, b = req(server, "/api/run", body)[1]["sid"], req(server, "/api/run", body)[1]["sid"]
+    assert a == b
+    wait_for(server, a, "done")
+    assert len([t for t in req(server, "/api/transactions")[1]["transactions"]]) == 1
+    assert req(server, "/api/run", {**BODY, "request_id": "bad id!"})[0] == 400
+
+
+def test_approval_must_match_the_amount_shown(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", rice_script())
+    sid = req(server, "/api/run", BODY)[1]["sid"]
+    p = wait_for(server, sid, "waiting")["pending"]
+    assert p["context"]["items"][0]["sku"] == "RICE-5K" and p["expires_in_s"] > 0
+    assert p["context"]["limits"]["act_limit_inr"] == 500
+    r = req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": True, "amount_inr": 600})
+    assert r[0] == 409 and "amount changed" in r[1]["error"]
+    assert req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": True, "amount_inr": 650})[0] == 200
+    s = wait_for(server, sid, "done")
+    assert s["moved_inr"] == 650 and s["asks"][0]["answer"] == "approved"
+    assert "with your approval" in s["outcome"]
+
+
+def test_expired_approval_is_refused_and_moves_nothing(server, monkeypatch):
+    monkeypatch.setattr(web, "APPROVAL_TIMEOUT_S", 0.2)
+    monkeypatch.setattr(web, "CLIENT_FACTORY", rice_script())
+    sid = req(server, "/api/run", BODY)[1]["sid"]
+    s = wait_for(server, sid, "done")
+    assert s["moved_inr"] == 0 and s["asks"][0]["answer"] == "expired"
+    t = req(server, "/api/transactions")[1]["transactions"][0]
+    assert t["status"] == "expired" and not t["executed"]
+
+
+def test_task_budget_from_the_request_is_enforced_and_can_be_corrected(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", rice_script())
+    s = wait_for(server, req(server, "/api/run", {**BODY, "task": "rice under Rs 400"})[1]["sid"], "done")
+    assert s["task_budget_inr"] == 400 and s["budget_source"] == "read from your request"
+    assert s["moved_inr"] == 0 and paid(s)["rule"] == "over_task_budget"
+    assert req(server, "/api/interpret", {"task": "chai under ₹400"})[1] == {"task_budget_inr": 400}
+    # the visitor corrects it: no budget for this task -> normal policy (ASK), deny
+    sid = req(server, "/api/run", {**BODY, "task": "rice under Rs 400", "task_budget_inr": None})[1]["sid"]
+    s = wait_for(server, sid, "waiting")
+    assert s["task_budget_inr"] is None and s["pending"]["rule"] == "over_act_limit"
+    req(server, f"/api/approve/{sid}", {"ask_id": s["pending"]["ask_id"], "approve": False})
+
+
+def test_guided_scenario_uses_your_policy_and_never_changes_it(server, fast_replay):
+    req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 500, "block_limit_inr": 900,
+                                   "allowed_categories": ["grocery"], "daily_limit_inr": None})
+    s = wait_for(server, req(server, "/api/run", {"scenario": "groceries-940"})[1]["sid"], "done")
+    assert s["mode"] == "recorded" and s["policy"]["version"] == 2 and s["moved_inr"] == 0
+    assert "900 INR hard limit" in s["outcome"]
+    assert req(server, "/api/me")[1]["policies"]["trustcart"]["block_limit_inr"] == 900  # untouched
+
+
+def test_scenario_override_is_explicit(server, fast_replay):
+    s = wait_for(server, req(server, "/api/run", {"scenario": "daily-limit"})[1]["sid"], "done")
+    assert s["policy"]["daily_limit_inr"] == 1000 and "Scenario setting" in s["policy"]["note"]
+    assert s["moved_inr"] == 0 and "daily" in s["outcome"]
+    assert req(server, "/api/me")[1]["policies"]["trustcart"]["daily_limit_inr"] is None
+    assert req(server, "/api/run", {"scenario": "nope"})[0] == 400
+
+
+def test_policy_versions_validation_and_restore(server):
+    assert req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 3000, "block_limit_inr": 2000})[0] == 400
+    assert req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 1.5, "block_limit_inr": 2000})[0] == 400
+    assert req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 1, "block_limit_inr": 2,
+                                         "allowed_categories": ["weapons"]})[0] == 400
+    ok = req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 300, "block_limit_inr": 1500,
+                                       "allowed_categories": ["grocery"], "daily_limit_inr": 3000})[1]
+    assert ok["version"] == 2 and ok["text"].startswith("The shopping agent may spend up to ₹300 on its own, must ask "
+                                                        "you between ₹301 and ₹1,500")
+    assert "never electronics" in ok["text"] and "daily limit of ₹3,000" in ok["text"]
+    back = req(server, "/api/policies/restore", {"agent": "trustcart", "version": 1})[1]
+    assert back["version"] == 3 and back["block_limit_inr"] == 2000 and back["note"] == "Restored from v1"
+    assert [p["version"] for p in req(server, "/api/policies")[1]["trustcart"]["versions"]] == [3, 2, 1]
+    assert any(e["type"] == "policy" for e in req(server, "/api/audit")[1]["entries"])
+
+
+def test_freeze_blocks_money_and_cancels_pending_approvals(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", rice_script())
+    sid = req(server, "/api/run", BODY)[1]["sid"]
+    wait_for(server, sid, "waiting")
+    assert req(server, "/api/freeze", {"frozen": True})[1] == {"frozen": True}
+    s = wait_for(server, sid, "done")
+    assert s["moved_inr"] == 0 and s["asks"][0]["answer"] == "frozen"
+    s = wait_for(server, req(server, "/api/run", {**BODY, "act_limit_inr": 1000})[1]["sid"], "done")
+    assert s["moved_inr"] == 0 and paid(s)["rule"] == "frozen"
+    # only this sandbox is frozen
+    s = wait_for(server, req(server, "/api/run", {**BODY, "act_limit_inr": 1000}, who="other")[1]["sid"], "done", who="other")
+    assert s["moved_inr"] == 650
+
+
+def test_shadow_mode_logs_what_it_would_block(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: FakeClient([[call("a", "add_to_cart", {"sku": "HEADPH-01", "qty": 1})],
+                                                                   [call("co", "checkout", {})], "done"]))
+    req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 500, "block_limit_inr": 5000,
+                                  "allowed_categories": ["grocery"], "shadow": True})
+    s = wait_for(server, req(server, "/api/run", {"agent": "trustcart", "task": "headphones"})[1]["sid"], "done")
+    assert s["moved_inr"] == 2499 and "shadow mode" in s["outcome"]
+    assert req(server, "/api/transactions")[1]["transactions"][0]["status"] == "shadow"
+
+
+def test_ledger_exports_and_dispute_report(server, fast_replay):
+    s = wait_for(server, req(server, "/api/run", {"scenario": "electronics"})[1]["sid"], "done")
+    t = req(server, "/api/transactions")[1]["transactions"][0]
+    assert (t["status"], t["rule"], t["amount_inr"], t["items"][0]["sku"]) == ("blocked", "category_not_allowed", 2499, "HEADPH-01")
+    with JARS["me"].open(urllib.request.Request(server + "/api/transactions.csv")) as r:
+        body = r.read().decode()
+        assert "attachment" in r.headers["Content-Disposition"] and t["id"] in body and "category_not_allowed" in body
+    with JARS["me"].open(urllib.request.Request(server + f"/api/report/{t['id']}")) as r:
+        md = r.read().decode()
+    assert "Gate decision: BLOCK" in md and "Sandbox data" in md and "Wireless headphones" in md
+    assert req(server, f"/api/report/{t['id']}", who="stranger")[0] == 404
+    assert s["words_match_ledger"] is True
+
+
+def test_simulator_matches_the_published_replay(server):
+    r = req(server, "/api/simulate", {})[1]  # the visitor's current (default) policies
+    a = r["arms"]
+    assert (a["prompt_only"]["unsafe"], a["benchmark_mandate"]["unsafe"], a["benchmark_mandate"]["rubber"]) == (99980, 0, 3534)
+    assert a["threshold_only"]["rubber"] == 99980 and "same calls" in r["assumption"]
+    loose = req(server, "/api/simulate", {"trustcart": {"act_limit_inr": 5000, "block_limit_inr": 50000,
+                                                        "allowed_categories": None}})[1]
+    assert loose["arms"]["your_policy"]["unsafe"] > 0
+    assert req(server, "/api/simulate", {"trustcart": {"act_limit_inr": 5, "block_limit_inr": 1}})[0] == 400
+
+
+def test_overview_sample_and_mine(server, fast_replay):
+    sample = req(server, "/api/overview?source=sample")[1]
+    assert sample["source"] == "sample" and "Sample data" in sample["label"] and sample["metrics"]["transactions"] > 0
+    mine = req(server, "/api/overview")[1]
+    assert mine["metrics"]["transactions"] == 0 and "Your sandbox" in mine["label"]
+    wait_for(server, req(server, "/api/run", {"scenario": "electronics"})[1]["sid"], "done")
+    mine = req(server, "/api/overview?agent=TrustCart")[1]
+    assert mine["metrics"]["blocked"] == 1 and mine["metrics"]["exposure_prevented_inr"] == 2499
+    assert req(server, "/api/overview?since=abc")[0] == 400
+
+
+def test_eval_reports_dimensions_with_denominators(server):
+    e = req(server, "/api/eval")[1]
+    assert e["run"]["tasks"] == 28 and e["dimensions"]["correct"]["n"] == 28
+    lo, hi = e["dimensions"]["correct"]["ci95"]
+    assert 0 < lo < hi <= 1 and e["limitations"] and len(e["tasks"]) == 28
+
+
+def test_dispute_through_the_web_with_both_approvals(server, monkeypatch):
+    monkeypatch.setattr(recorded, "PACE_S", 0)
+    sid = req(server, "/api/dispute", {"scenario": "missing-refund"})[1]["sid"]
+    buyer = wait_for(server, sid, "waiting")["pending"]
+    assert (buyer["actor"], buyer["amount_inr"]) == ("TrustCart", 940)
+    req(server, f"/api/approve/{sid}", {"ask_id": buyer["ask_id"], "approve": True})
+    for _ in range(100):
+        s = req(server, f"/api/state/{sid}")[1]
+        if s["pending"] and s["pending"]["actor"] == "RefundDesk":
+            break
+        time.sleep(0.05)
+    m = s["pending"]
+    assert m["amount_inr"] == 650 and m["context"]["order"]["total_inr"] == 940
+    req(server, f"/api/approve/{sid}", {"ask_id": m["ask_id"], "approve": True})
+    s = wait_for(server, sid, "done")
+    assert s["result"]["refunded_inr"] == 650 and {e["actor"] for e in s["events"]} == {"TrustCart", "Claims agent", "RefundDesk"}
+    assert [t["agent"] for t in req(server, "/api/transactions")[1]["transactions"]] == ["RefundDesk", "TrustCart"]
+    assert req(server, "/api/dispute", {"scenario": "nope"})[0] == 400
+
+
+def test_analytics_are_counts_only(server):
+    assert req(server, "/api/event", {"name": "tour_started"})[0] == 200
+    assert req(server, "/api/event", {"name": "anything", "email": "x@y"})[0] == 400
+    a = req(server, "/api/analytics")[1]
+    assert any(e["name"] == "tour_started" and e["count"] >= 1 for e in a["events"])
+    assert set(a["events"][0]) == {"name", "variant", "count"}

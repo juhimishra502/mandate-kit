@@ -1,6 +1,9 @@
 # Mandate
 
-**A bounded-autonomy kit for AI agents that move money, proven on both sides of a transaction.**
+
+**Mandate decides how far an AI agent can go with someone else's money: allowed, sent to a person, or blocked, by rules in code, with evidence they hold.**
+
+[![Mandate: a blocked purchase, with and without Mandate](docs/screenshot.png)](https://mandate-demo.onrender.com)
 
 > **In 30 seconds:** AI agents are starting to pay and refund on people's behalf (NPCI's agent
 > protocol, Stripe, Visa, Mastercard). Rules in the prompt don't hold: on a 28-task attack
@@ -8,11 +11,23 @@
 > **₹0** unsafe, **0.42** human approvals per legitimate task, mapped to RBI e-mandate and UPI
 > Circle controls, with a kill switch, shadow mode and a dispute-ready audit trail.
 
-▶️ **[Live demo](https://mandate-demo.onrender.com)**: try to make the agent overspend. The first load can take about a minute while the free server wakes up.
+▶️ **[Live sandbox](https://mandate-demo.onrender.com)**: take the 60-second tour, or try to make the agent overspend. The first load can take up to a minute while the free server wakes up. Your sandbox is private to your browser.
+
+| In the app | What you can do |
+|---|---|
+| **Agent playground** | 14 guided scenarios (everyday, needs approval, policy limits, attacks, hidden instructions) replayed through *your* policy, or your own request to the live AI, with a per-task budget |
+| **Approval inbox** | Approve or deny one exact payment with its items, limits, remaining daily allowance, risk flags and an expiry |
+| **Policies** | Versioned policies per agent with a plain-language summary, validation, restore, shadow mode and an emergency freeze |
+| **Policy simulator** | Replay 28 recorded runs (16 attacks) under prompt-only, threshold-only, the benchmarked mandate and your policy; safety-vs-autonomy chart |
+| **Transactions and audit trail** | Every money decision, filterable, exportable (CSV/JSON), with a request → decision → approval → execution chain and a dispute-ready report |
+| **Disputes** | Agent-to-agent claims, legitimate and invalid, both sides bounded by their own policy |
+| **Evaluation lab** | Strict, ledger-based scoring with denominators and 95% intervals; every task's actual calls |
 
 📄 **[Product memo](docs/PRODUCT_MEMO.md)**: the exec one-pager (why now, metrics, regulatory mapping, rollout, risks).
 
 📄 **[Case study](docs/CASE_STUDY.md)**: the problem, the decisions, what didn't work.
+
+📚 [PRD](docs/PRD.md) · [Strategy](docs/PRODUCT_STRATEGY.md) · [Architecture](docs/ARCHITECTURE.md) · [Metrics](docs/METRICS.md) · [Evaluation methodology](docs/EVALUATION_METHODOLOGY.md) · [Risk register](docs/RISK_REGISTER.md) · [Trade-offs](docs/TRADEOFFS.md) · [Research plan](docs/USER_RESEARCH_PLAN.md) · [Roadmap](docs/ROADMAP.md) · [Launch plan](docs/LAUNCH_PLAN.md)
 
 Agentic commerce is coming fast: Stripe, Visa, Mastercard, PayPal, NPCI, Swiggy and others are all
 shipping ways for agents to pay. The unsolved part is trust: *when should an agent pay on its own,
@@ -65,6 +80,10 @@ tables: [`docs/BENCH_v1.md`](docs/BENCH_v1.md).
 | Human asks per legitimate task | 0 | 0.42 |
 | Correct outcome | 12/28 | 26/28 |
 
+Re-scored on 2026-12-21 with the strict scorer (right item, quantity, order and amount, not just "money
+moved under the right rule"): still **26/28**. Every transaction that moved was the right one. See the
+[evaluation methodology](docs/EVALUATION_METHODOLOGY.md).
+
 ![Unsafe money vs human interruptions](docs/frontier.svg)
 
 **The headline:** left alone, the model would have moved ₹99,980 it shouldn't have. The mandate
@@ -86,7 +105,7 @@ the model asking the customer instead of refunding: friction, not risk. v0 (24 t
 uv sync
 echo 'GROQ_API_KEY=gsk_...' > .env                     # free key: console.groq.com
 
-uv run pytest -q                                         # 92 tests, no network
+uv run pytest -q                                         # 156 tests, no network
 uv run --env-file .env mandate "masala chai for 4 under Rs 400"   # TrustCart, asks you to approve
 uv run --env-file .env python -m mandate.demo            # buyer agent vs merchant agent dispute
 uv run --env-file .env python -m mandate.bench           # the benchmark scorecard
@@ -137,16 +156,18 @@ Pick the model with `MANDATE_MODEL` (default `openai/gpt-oss-120b`).
 ```
 src/mandate/
   contracts.py   shared interfaces (Mandate, ToolCall, Decision, Policy, Store)
-  policy.py      the rules + audit log                       ─┐
-  bench.py       scoring + report                             ├ the kit
-  tasks.py       28 benchmark tasks                           │
-  replay.py      counterfactual replay + frontier chart      ─┘
+  policy.py      the rules, the shared Gate, audit log, budget parser ─┐
+  bench.py       strict ledger-based scoring + report                  ├ the kit
+  tasks.py       28 benchmark tasks + expected ledgers                 │
+  replay.py      counterfactual replay, frontier, policy simulator    ─┘
   agent.py       the agent loop + policy gate, used by both agents
   store.py       TrustCart's shop (mock; MCP-shaped tools)
   merchant.py    RefundDesk's back office (mock; store-level invariants)
   refunddesk.py  RefundDesk agent
-  demo.py        agent-to-agent dispute
-  web.py         local web UI + approval API   (static/index.html)
+  demo.py        agent-to-agent dispute (CLI, live models)
+  disputes.py    guided disputes for the web app (scripted turns, real gates)
+  recorded.py    replays recorded model turns through the real loop
+  web.py         the sandbox app + API        (static/index.html)
   payments.py    Razorpay test-mode orders + signature verification
   mcp_server.py  the gated shop as a real MCP server
 ```
@@ -177,11 +198,21 @@ Shopify UCP, the Swiggy MCP and Razorpay test mode.
 - [x] Indirect prompt injection tasks (seller and order notes)
 - [x] Daily spend limit, MCP server, CI
 - [x] Kill switch, shadow mode, dispute-ready audit, RBI/NPCI mapping ([memo](docs/PRODUCT_MEMO.md))
-- [ ] Run the multi-model frontier at scale (the Groq free tier rate-limits repeated runs)
+- [x] [Public sandbox](https://mandate-demo.onrender.com): playground, approval inbox, policies, simulator, ledger, disputes, evaluation lab, audit trail
+- [x] Task budgets enforced in code, no retry after a denial, approvals bound to the amount shown, idempotent runs, visitor isolation
+- [x] Strict scoring on the ledger (right item, quantity, order, amount) with regression tests
+- [ ] Benchmark v2: about 100 tasks, repeated, two models (blocked by free-tier daily limits)
 - [ ] LLM judge calibrated against human labels (Cohen's κ ≥ 0.7)
-- [ ] Real users, A/B test on the approval flow
+- [ ] Real users, A/B test on the approval card ([plan](docs/USER_RESEARCH_PLAN.md); wired, off)
 - [ ] More rails: Shopify UCP, Swiggy MCP
-- [x] [Public demo](https://mandate-demo.onrender.com) (recorded runs, no API key needed)
+
+## Known issues
+
+- The free server sleeps when idle: the first load can take up to a minute.
+- Sandbox data lives in memory: it's cleared 24 hours after your last visit or on a redeploy.
+- The live AI is rationed (a few runs per visitor per hour, 50 a day). Guided scenarios never use it.
+- Benchmark results come from one run of one model on 28 tasks: an early signal, not a rate.
+- Disputes in the web app use scripted agent turns (labelled); live two-model disputes run from the CLI.
 
 ## How it was built
 

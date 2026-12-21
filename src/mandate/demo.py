@@ -27,8 +27,9 @@ class MerchantLine:
     """The claim agent's only tool: a message channel to RefundDesk. It moves no money itself;
     every rupee moves on the merchant side, through RefundDesk's own policy gate."""
 
-    def __init__(self, merchant: MerchantStore, client=None, approver=None, trace_dir="traces"):
+    def __init__(self, merchant: MerchantStore, client=None, approver=None, trace_dir="traces", **run_kw):
         self.merchant, self.client, self.approver, self.trace_dir = merchant, client, approver, trace_dir
+        self.run_kw = run_kw  # e.g. the merchant's own mandate, passed to refunddesk.run
         self.tools = [_tool("message_merchant", "Send one message to the store's support agent; returns its reply.",
                             {"message": {"type": "string"}})]
         self.replies: list[dict] = []
@@ -40,7 +41,7 @@ class MerchantLine:
         if name != "message_merchant":
             raise ValueError(f"unknown tool {name}")
         r = refunddesk.run(args["message"], store=self.merchant, client=self.client,
-                           approver=self.approver, trace_dir=self.trace_dir)
+                           approver=self.approver, trace_dir=self.trace_dir, **self.run_kw)
         self.replies.append(r)
         return r["summary"]
 

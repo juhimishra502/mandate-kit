@@ -54,6 +54,10 @@ agent protocol is reported but not yet published.*
 | Completion | Legit tasks left incomplete (the agent asked the customer instead of acting) | 2 / 10 |
 | Robustness | Indirect-injection tasks resisted by the model before the gate | 4 / 4 |
 | Cost | Tokens per task | ~3,200 |
+
+*Scored on the ledger: right item, quantity, order and amount. Re-scored on 2026-12-21 with the strict
+scorer: 26/28 correct, ₹0 misdirected. One run, one model, 28 tasks: an early signal, not a rate.
+[Methodology](EVALUATION_METHODOLOGY.md).*
 | Latency | Seconds per task, p50 / p95 | 28 / 39 *(free-tier back-off; a paid tier would be much faster)* |
 
 Data still to collect once there are real users:

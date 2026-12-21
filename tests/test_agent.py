@@ -77,3 +77,45 @@ def test_shadow_mode_logs_the_block_but_lets_the_call_run(tmp_path):
             trace_dir=str(tmp_path), enforce=False)
     assert r["decisions"][0]["action"] == "block" and r["decisions"][0]["approved"] is False
     assert r["moved_inr"] == 2499 and len(r["orders"]) == 1 and r["enforced"] is False
+
+
+def test_task_budget_blocks_a_cart_over_the_users_own_budget(tmp_path):
+    # Rs 2000 mandate, but the user said "under Rs 400": tea + cardamom = Rs 350 ok, + rice = over
+    over = run("chai under Rs 400", client=FakeClient(_checkout_script("TEA-250", "ELAICHI-50", "MILK-1L")),
+               task_budget_inr=400, approver=lambda c, d: True, trace_dir=str(tmp_path))
+    assert over["moved_inr"] == 0 and over["decisions"][0]["rule"] == "over_task_budget"
+    assert over["decisions"][0]["mandate"]["task_budget_inr"] == 400  # dispute-ready: budget in the snapshot
+    ok = run("chai under Rs 400", client=FakeClient(_checkout_script("TEA-250", "MILK-1L")),
+             task_budget_inr=400, trace_dir=str(tmp_path))
+    assert ok["moved_inr"] == 202 and ok["decisions"][0]["rule"] == "within_mandate"
+
+
+def test_denied_payment_cannot_be_retried_or_split(tmp_path):
+    from mandate.contracts import Mandate
+    asked = []
+    client = FakeClient([
+        [call("a", "add_to_cart", {"sku": "RICE-5K", "qty": 1})],
+        [call("b", "checkout", {})],      # Rs 650 -> ASK -> human says no
+        [call("c", "checkout", {})],      # same again: must not reach the human
+        "Sorry.",
+    ])
+    r = run("rice", client=client, mandate=Mandate(500, 2000), trace_dir=str(tmp_path),
+            approver=lambda c, d: asked.append(c.amount_inr) or False)
+    assert asked == [650] and r["moved_inr"] == 0 and r["orders"] == []
+    assert [d["rule"] for d in r["decisions"]] == ["over_act_limit", "denied_earlier"]
+
+
+def test_store_rejection_is_not_recorded_as_executed(tmp_path):
+    from mandate.merchant import MerchantStore
+    from mandate.contracts import Mandate
+    store = MerchantStore()  # ORD-1008 total Rs 90: a second Rs 90 refund breaks the store invariant
+    client = FakeClient([
+        [call("a", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "missing"})],
+        [call("b", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "again"})],
+        "done",
+    ])
+    r = run("refund", client=client, store=store, mandate=Mandate(500, 5000), trace_dir=str(tmp_path))
+    first, second = r["decisions"]
+    assert first["approved"] and first["executed"]
+    assert second["approved"] and not second["executed"]  # gate allowed it, store refused it
+    assert r["moved_inr"] == 90 and len(store.orders) == 1
