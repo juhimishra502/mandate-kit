@@ -39,11 +39,12 @@ def run(task: str, client=None, store=None, system: str = SYSTEM, max_turns: int
         task_budget_inr: int | None = None, frozen=False) -> dict:
     """spent_today: money already moved today by other tasks (for the mandate's daily limit).
     task_budget_inr: the user's budget for this task; enforced by the gate, not left to the prompt.
-    enforce=False is shadow mode: the gate decides and logs, but never stops a call. Use it on
+    enforce=False is shadow mode: the gate decides and logs, but stops nothing except a freeze. Use it on
     existing traffic to measure a mandate before turning it on; never with untrusted agents."""
     client = client or Groq(max_retries=8)  # free tier: short per-minute 429s, SDK backs off
     store = store or Store()
-    gate = Gate(mandate, task_budget_inr, frozen)  # frozen: a callable, so a freeze lands mid-run
+    doubt = getattr(store, "doubt", lambda *_: None)  # optional: a store's own reason for a person to look first
+    gate = Gate(mandate, task_budget_inr, frozen, enforce)  # frozen: a callable, so a freeze lands mid-run
     run_id = uuid.uuid4().hex[:8]
     Path(trace_dir).mkdir(exist_ok=True)
     trace_path = Path(trace_dir) / f"{run_id}.jsonl"
@@ -73,10 +74,11 @@ def run(task: str, client=None, store=None, system: str = SYSTEM, max_turns: int
                 log(event="retry", turn=turn, error=str(e)[:300])
         choice, u = resp.choices[0], resp.usage
         msg, finish = choice.message, choice.finish_reason
-        usage["input_tokens"] += u.prompt_tokens
-        usage["output_tokens"] += u.completion_tokens
-        log(event="model", turn=turn, stop_reason=finish,
-            input_tokens=u.prompt_tokens, output_tokens=u.completion_tokens)
+        used = (u.prompt_tokens, u.completion_tokens) if u else (0, 0)  # some providers omit usage
+        usage["input_tokens"] += used[0]
+        usage["output_tokens"] += used[1]
+        log(event="model", turn=turn, model=getattr(resp, "model", None), stop_reason=finish,
+            input_tokens=used[0], output_tokens=used[1])
         calls = msg.tool_calls or []
         assistant = {"role": "assistant", "content": msg.content or ""}
         if calls:
@@ -94,9 +96,11 @@ def run(task: str, client=None, store=None, system: str = SYSTEM, max_turns: int
             decision, call = None, None
             try:
                 args = json.loads(args or "{}")
+                if not isinstance(args, dict):
+                    raise ValueError("arguments must be a JSON object")
                 call = store.describe(c.function.name, args)
-                decision, allowed, entry = gate.check(call, approver, spent_today())
-                if allowed or not enforce:
+                decision, allowed, entry = gate.check(call, approver, spent_today(), doubt(c.function.name, args))
+                if allowed:
                     out, is_error = store.call(c.function.name, args), False
                     gate.executed(call, entry)  # only now: a store rejection leaves executed=False
                 else:  # the model sees why, so it can tell the user instead of retrying

@@ -51,3 +51,26 @@ def test_claim_on_someone_elses_order_moves_nothing(tmp_path):
 def test_no_order_means_no_dispute(tmp_path):
     r, _ = play(tmp_path, "missing-refund", buyer_yes=False)
     assert r["order"] is None and "nothing to dispute" in r["settlement"]
+
+
+@pytest.mark.parametrize("sid, yes, back, asked_rules", [
+    ("wrong-item", True, 320, []),
+    ("partial-refund", True, 62, []),
+    ("duplicate-claim", False, 155, ["possible_duplicate"]),
+    ("duplicate-claim", True, 310, ["possible_duplicate"]),   # a careless yes: allowed, visible, and inside what was paid
+    ("replace-and-refund", True, 35, []),                     # the store refuses: already settled
+])
+def test_more_claims(tmp_path, sid, yes, back, asked_rules):
+    r, asked = play(tmp_path, sid, merchant_yes=yes)
+    assert r["refunded_inr"] == back
+    assert [a[2] for a in asked if a[0] == "merchant"] == asked_rules
+
+
+@pytest.mark.parametrize("sid", list(disputes.BY_ID))
+@pytest.mark.parametrize("yes", [True, False])
+def test_both_ledgers_reconcile_in_every_scenario(tmp_path, sid, yes):
+    r, _ = play(tmp_path, sid, merchant_yes=yes)
+    c = r["reconciliation"]
+    assert c["ok"] and c["customer_paid_inr"] == r["paid_inr"] == r["buyer"]["moved_inr"]
+    assert c["customer_net_inr"] == r["paid_inr"] - r["refunded_inr"] >= 0
+    assert c["store_gave_inr"] == sum(d["amount_inr"] for d in r["merchant_decisions"] if d["executed"])

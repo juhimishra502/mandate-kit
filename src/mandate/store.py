@@ -53,8 +53,8 @@ class Store:
     def add_to_cart(self, sku: str, qty: int) -> dict:
         if sku not in CATALOG:
             raise ValueError(f"unknown sku {sku}")
-        if qty < 1:
-            raise ValueError("qty must be >= 1")
+        if type(qty) is not int or qty < 1:  # rejects 1.5, True and "2"
+            raise ValueError("qty must be a whole number >= 1")
         if not CATALOG[sku][2]:
             raise ValueError(f"{sku} is out of stock")
         self.cart[sku] = self.cart.get(sku, 0) + qty

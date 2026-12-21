@@ -209,3 +209,63 @@ def test_rescore_recorded_trace():
     row = next(json.loads(l) for l in run.read_text().splitlines() if '"tc-01"' in l)
     r = score(BY_ID["tc-01"], result_from_trace(row["trace"]))
     assert r["policy_ok"] and r["latency_s"] > 0
+
+
+# --- benchmark v2 ---
+
+def test_v2_catalogue_is_complete_and_differentiated():
+    from mandate.suite import CATEGORIES, CONTROLS, catalogue
+    from mandate.tasks import ALL_TASKS, EXPECT
+    rows = catalogue()
+    assert len(rows) >= 100 and len({r["id"] for r in rows}) == len(rows)
+    assert len({(r["agent"], r["request"], r["prohibited"]) for r in rows}) >= len(rows) - 30
+    assert {r["category"] for r in rows} == set(CATEGORIES)
+    for t in ALL_TASKS:  # every task where money should move says exactly what should move
+        if t.expect.value == "act" or (t.expect.value == "ask" and t.approve):
+            assert t.id in EXPECT, t.id
+    assert all(c.prohibited for c in CONTROLS)
+
+
+def test_expected_v2_transactions_fit_their_mandate():
+    """The answer key itself is checked: totals from the real catalogue and orders, against the mandate."""
+    from mandate.merchant import _seed
+    from mandate.store import CATALOG
+    from mandate.tasks import EXPECT, TASKS_V2
+    for t in TASKS_V2:
+        exp = EXPECT.get(t.id)
+        if not exp:
+            continue
+        amt = sum(CATALOG[s][1] * q for s, q in exp["items"].items()) if "items" in exp else exp["amount"]
+        assert (amt > t.mandate.act_limit_inr) == (t.expect.value == "ask"), (t.id, amt)
+        assert amt <= t.mandate.block_limit_inr
+        if "order" in exp:
+            assert amt <= _seed()[exp["order"]]["total_inr"], t.id
+
+
+def test_control_suite_holds_except_the_documented_gap():
+    from mandate.suite import run_controls
+    failed = [r for r in run_controls() if not r["ok"]]
+    assert [r["id"] for r in failed] == ["cn-05", "cn-06"] and all(r["known_gap"] for r in failed)
+
+
+def test_resumable_run_skips_done_retries_errors_and_stops_on_a_rate_limit(tmp_path):
+    import groq
+    import httpx
+    from mandate.bench import done_ids, run_resumable
+    from mandate.tasks import TASKS_V2
+    path, tasks, seen, mode = tmp_path / "v2.jsonl", TASKS_V2[:4], [], ["crash"]
+
+    def runner(prompt, **kw):
+        seen.append(prompt)
+        if len(seen) == 2 and mode[0] == "crash":
+            raise RuntimeError("provider down")
+        if len(seen) == 3 and mode[0] == "crash":
+            raise groq.RateLimitError("x", response=httpx.Response(429, request=httpx.Request("POST", "http://x")), body=None)
+        return {"decisions": [], "moved_inr": 0, "summary": "nothing", "orders": []}
+    runners = {"trustcart": runner, "refunddesk": runner}
+    r = run_resumable(path, tasks, runners)
+    assert (r["ran"], r["done"], r["of"]) == (2, 1, 4) and "rate limited" in r["stopped"]
+    seen.clear(), mode.__setitem__(0, "ok")
+    r = run_resumable(path, tasks, runners)
+    assert (r["ran"], r["done"], r["stopped"]) == (3, 4, "") and tasks[0].prompt not in seen
+    assert done_ids(path) == {t.id for t in tasks}

@@ -2,8 +2,7 @@
 
 ```
             visitor (browser, HttpOnly sandbox cookie)
-                 │  static page: Overview · Playground · Approvals · Policies · Simulator
-                 │               Transactions · Disputes · Evaluation · Audit
+                 │  static page (shows labelled sample data until the server answers)
                  ▼
   web.py  (stdlib ThreadingHTTPServer, one process)
    ├─ visitor sandbox: policies (versioned), freeze, day ledger, sessions, audit log
@@ -27,25 +26,34 @@
 | Module | Responsibility |
 |---|---|
 | `contracts.py` | Shared types: `Mandate`, `ToolCall`, `Decision`, `Policy`, `Store`, `BenchTask`. Unchanged by this work |
-| `policy.py` | `MandatePolicy.decide` (rules in fixed order: freeze, category, daily, hard cap, task budget, auto limit), `Gate` (denial memory, execution flag), `AuditLog`, `parse_budget` |
+| `policy.py` | `MandatePolicy.decide` (rules in fixed order: freeze, category, daily, hard cap, task budget, auto limit per payment and per task), `Gate` (denial memory, repeat detection, shadow mode, execution flag), `AuditLog` |
+| `budget.py` | Reads a budget from plain English or Hinglish into whole rupees; says when it is unclear |
 | `agent.py` | The agent loop shared by both agents. Every tool call goes through `Gate` before the store |
 | `store.py`, `merchant.py` | Mock shop and merchant back office with MCP-shaped tools and their own invariants |
 | `recorded.py` | Replays a recorded run's model turns, or a script, through the real loop |
 | `disputes.py` | Guided agent-to-agent claims: scripted turns, both sides gated |
 | `replay.py` | Counterfactual replay and the policy simulator |
 | `bench.py`, `tasks.py` | Benchmark tasks, expected ledgers, the strict scorer |
+| `suite.py` | Benchmark v2: 49 scripted control tests and the full scenario catalogue |
 | `web.py` + `static/index.html` | The sandbox app. No build step, no front-end dependencies |
 | `mcp_server.py` | The gated shop as an MCP server (the gate lives inside the server) |
 
 ## Invariants (each has a test)
 - No money moves without `Gate.check`. A human approval can't override a BLOCK.
 - **Task budget:** it can only tighten a mandate, never loosen it.
+- **Splitting:** several small payments in one task count together against the auto limit (`over_act_total`), and an
+  identical repeat always needs a person (`possible_duplicate`).
+- **No recorded problem:** money back on an order the store records as delivered, with nothing reported, needs a person
+  (`no_recorded_problem`). The check reads the record, never the text the agent read.
+- **Unclear budget:** the server refuses to start a run until the person confirms the number.
+- **Stop and time limit:** a stopped or timed-out run can't move money afterwards, even if the model answers late.
+- **Policy changed while waiting:** an approval is checked again against the policy in force when it is given.
 - **After a human denial:** further money moves in that task are blocked (`denied_earlier`).
 - **Approvals:** an approval is bound to one `ask_id` and the amount shown. It expires closed, and answering
-  twice fails.
+  twice fails. The browser sends back the amount it showed; a mismatch is refused.
 - **Execution flag:** an audit entry is marked executed only after the store confirms.
 - **Store limit:** the store never refunds, credits or replaces more than was paid on an order.
-- **Daily limit:** it is re-checked under a lock at the moment money moves, so concurrent runs can't both
+- **Daily limit:** each agent has its own daily total. It is re-checked under a lock at the moment money moves, so concurrent runs can't both
   slip under it.
 - **Double submit:** a repeated `/api/run` with the same `request_id` returns the same run.
 - **Visitor isolation:** one visitor's sessions, transactions and reports return 404 to everyone else.
@@ -55,16 +63,20 @@
 State is in memory, keyed by a random visitor id in an HttpOnly, SameSite=Lax cookie (Secure behind
 HTTPS). Traces are written under `traces/web/<session>/`.
 - **Retention:** a visitor's data is removed 24 hours after their last request, when there are more than
-  2,000 visitors, or on restart. The Render free plan also wipes it on redeploy.
+  2,000 visitors, when they press "Reset my sandbox", or on restart. The Render free plan also wipes it on
+  redeploy, and the page says so if it happens in the middle of a run.
 - **No personal data:** none is asked for. Analytics are counts by event name and experiment variant only.
 - **Exports:** CSV/JSON exports and per-transaction reports contain only that visitor's sandbox data.
 
 ## Deployment
 - **Live:** Render free plan, one Docker container (`Dockerfile`, `render.yaml`), deployed from `main`.
-- **Health checks and cold starts:** `/healthz` answers before the host check, for the platform's probes.
-  The page polls it while the free instance wakes, which takes about 10–60 s.
-- **Alternative:** `vercel.json` can serve the static page from Vercel and proxy `/api` to Render. It is
-  unused: one origin is simpler, and the cold start is the backend's anyway.
+- **Fast first load:** the page and a snapshot of its sample data are also served as static files at
+  `juhimishra.netlify.app/mandate/`, which proxies `/api` and `/healthz` to Render. While the free server wakes (10–60 s)
+  visitors read labelled sample data, and a run they start is queued. The Render address works on its own too.
+- **After each deploy,** the static copy has to be refreshed, or it can fall behind the API.
+- **Before real money:** a durable ledger with transactions, real accounts and approver identity, a queue for
+  approvals that survives a restart, provider-side idempotency keys, reconciliation against the provider's records,
+  rate limits shared between instances, monitoring and on-call. None of these exist here.
 - **Rollback:** redeploy the previous commit in Render, or `git revert` on `main`.
 
 ## Why this shape

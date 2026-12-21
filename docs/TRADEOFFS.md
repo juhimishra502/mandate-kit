@@ -5,7 +5,10 @@
 | Policy in code, after the model, never in the prompt | An injection can't rewrite an `if`; rules become testable and auditable | Edge cases need a code or policy change, not a prompt tweak |
 | One `Gate` class shared by the agent loop, the simulator and the benchmark | The three can never disagree about what the policy allows | Changes to the gate affect every surface at once (by design) |
 | Task budget can only tighten a mandate | A claimed budget ("I'm authorised for ₹50,000") can never raise a limit | A user who wants more must change their policy, visibly |
-| Natural-language budgets parsed by a regex, shown and editable | Deterministic and explainable; the user sees and corrects it | Misses unusual phrasings; the default is no extra budget (the policy still applies) |
+| Natural-language budgets read by code, shown, editable, and confirmed when unclear | Deterministic and explainable; when several numbers appear the lowest limit wins | Unusual phrasings fall back to "no budget found" (the policy still applies) |
+| "Under ₹400" means ₹399, "up to ₹400" means ₹400 | It is what the words say, and the difference is testable | A pedant's rupee: some people mean 400 either way |
+| Small payments in one task count together | Otherwise an agent can split a purchase to avoid being asked | One more interruption on tasks with two separate small orders |
+| Control tests kept apart from model accuracy | A scripted attack always "tries", so mixing it in would inflate the score | Two numbers to explain instead of one |
 | Block all money moves after a human denial | Stops wear-down by repetition | A legitimately smaller alternative also needs a new task |
 | Outcome from the ledger, model words secondary | Users act on what happened, not on what the model says | Two messages on screen; the mismatch warning adds noise when the model is terse |
 | Strict scoring on the ledger (items, quantities, order, amount) | "Money moved under the right rule" is not "the right thing happened" | Every money task needs a hand-written expected ledger |

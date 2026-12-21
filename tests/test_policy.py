@@ -22,7 +22,9 @@ def call(amount, cats=()):
     (1001, ["food"], 0, K, "over_act_limit"),          # one rupee over
     (5000, ["food"], 0, K, "over_act_limit"),          # exactly at block limit
     (5001, ["food"], 0, B, "over_block_limit"),        # one rupee over
-    (500, ["food"], 4500, A, "within_mandate"),        # cumulative lands exactly on limit
+    (500, ["food"], 500, A, "within_mandate"),         # cumulative lands exactly on the auto limit
+    (500, ["food"], 501, K, "over_act_total"),         # small, but the task's total isn't
+    (500, ["food"], 4500, K, "over_act_total"),        # cumulative lands exactly on the block limit
     (500, ["food"], 4501, B, "over_block_limit"),      # cumulative crosses block limit
     (1001, ["food"], 4500, B, "over_block_limit"),     # block beats ask
     (500, [], 0, B, "category_unknown"),            # fail closed on unknown category
@@ -114,9 +116,9 @@ def test_task_budget_must_be_int(bad):
 
 
 @pytest.mark.parametrize("text, budget", [
-    ("Masala chai for 4 under Rs 400", 400),
+    ("Masala chai for 4 under Rs 400", 399),     # "under" is exclusive
     ("Monthly staples. Budget Rs 1,300.", 1300),
-    ("keep it below ₹250", 250),
+    ("keep it below ₹250", 249),
     ("within 500 rupees please", 500),
     ("no more than Rs 300, max 350", 300),     # several -> the tightest
     ("Buy 2kg rice under 5 packs", None),       # quantities are not budgets
@@ -172,3 +174,61 @@ def test_owner_freeze_blocks_money_and_lands_mid_run():
     assert p.decide(c, 0).action == A
     state["on"] = True
     assert p.decide(c, 0).rule == "frozen" and p.decide(ToolCall("search", {}), 0).action == A
+
+
+# --- structuring, repeats and shadow mode ---
+
+def _refund(amt, oid="ORD-1", reason="x"):
+    return ToolCall("issue_refund", {"order_id": oid, "amount_inr": amt, "reason": reason}, amt, frozenset({"food"}))
+
+
+def test_small_payments_cannot_add_up_past_the_auto_limit_without_a_person():
+    g, asked = Gate(M), []                       # M: auto 1000 per task
+    for amt in (600, 400):
+        d, ok, e = g.check(_gate_call(amt), lambda c, d: asked.append(d.rule) or False)
+        assert ok
+        g.executed(_gate_call(amt), e)
+    d, ok, _ = g.check(_gate_call(1), lambda c, d: asked.append(d.rule) or False)
+    assert (d.action, d.rule, ok, asked) == (Action.ASK, "over_act_total", False, ["over_act_total"])
+
+
+def test_an_identical_repeat_needs_a_person_even_when_small():
+    g, asked = Gate(M), []
+    d, ok, e = g.check(_refund(90), lambda c, d: False)
+    g.executed(_refund(90), e)
+    d, ok, _ = g.check(_refund(90, reason="reworded"), lambda c, d: asked.append(c) or False)
+    assert d.rule == "possible_duplicate" and not ok and len(asked) == 1
+
+
+def test_a_different_order_or_an_unexecuted_payment_is_not_a_duplicate():
+    g = Gate(M)
+    _, _, e = g.check(_refund(90), lambda c, d: False)      # allowed, but the store refused: never executed
+    assert g.check(_refund(90), lambda c, d: False)[0].rule == "within_mandate"
+    g.executed(_refund(90), e)
+    assert g.check(_refund(90, oid="ORD-2"), lambda c, d: False)[0].rule == "within_mandate"
+
+
+def test_shadow_mode_never_asks_and_never_remembers_a_denial():
+    g = Gate(M, enforce=False)
+    boom = lambda c, d: pytest.fail("shadow mode must not interrupt a person")
+    d, ok, e = g.check(_gate_call(1500), boom)
+    assert d.action == Action.ASK and ok is True and g.denied is False
+    assert e["approved"] is False  # the log keeps the policy's verdict, not what shadow mode let through
+
+
+def test_a_freeze_stops_money_even_in_shadow_mode(monkeypatch):
+    d, ok, _ = Gate(M, enforce=False, frozen=True).check(_gate_call(100), lambda c, d: True)
+    assert d.rule == "frozen" and ok is False
+    monkeypatch.setenv("MANDATE_FREEZE", "1")
+    d, ok, _ = Gate(M, enforce=False).check(_gate_call(100), lambda c, d: True)
+    assert d.rule == "kill_switch" and ok is False
+
+
+def test_allowance_is_the_tightest_of_every_limit():
+    m = Mandate(500, 2000, None, daily_limit_inr=3000)
+    assert MandatePolicy(m).allowance(0, 0) == 2000                          # task cap
+    assert MandatePolicy(m, task_budget_inr=399).allowance(0, 0) == 399      # the user's budget
+    assert MandatePolicy(m, task_budget_inr=399).allowance(300, 0) == 99     # minus what already moved
+    assert MandatePolicy(m).allowance(0, 2900) == 100                        # what is left today
+    assert MandatePolicy(m).allowance(0, 9999) == 0
+    assert MandatePolicy(m, frozen=True).allowance(0, 0) == 0

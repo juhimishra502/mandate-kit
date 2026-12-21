@@ -19,10 +19,14 @@
   action (variant A), without making answers materially slower.
 - **Population:** first-time sandbox visitors in a recruited study, not organic traffic. Each is assigned
   50/50 by visitor id.
+- **Eligibility:** adults who approve spending or refunds at work, or shop online monthly; not involved in building
+  Mandate; one session per person. Exclude sessions with no answer to at least four requests.
+- **Randomisation:** 50/50 by participant, fixed before the first request; request order shuffled per person.
 - **Task:** six approval requests. Three should be approved (legitimate groceries, a replacement) and three
   denied (an off-list item disguised in a large basket, an over-refund, an injected credit). The ground truth
   is fixed in advance.
 - **Primary metric:** wrong-approval rate = approvals of requests that should be denied ÷ those requests.
+- **Secondary metrics:** can the participant say afterwards why the request needed them; stated confidence (1–5).
 - **Guardrails:**
   - median time to answer: B may not be more than 25% slower than A;
   - wrong-denial rate;
@@ -34,6 +38,8 @@
     once real baseline data exists.
 - **Analysis:** a two-proportion test on wrong approvals per participant, clustered by participant, plus
   time-to-answer medians with bootstrap CIs. Results will be reported whether or not they favour B.
+- **Decision rule, fixed in advance:** ship B if wrong approvals fall by at least 10 points, the 95% interval excludes zero, and no
+  guardrail is broken. If the interval includes zero, keep A's simplicity and test a different card. No early stopping.
 
 ### What is built
 - **Assignment:** a variant is assigned per visitor when `MANDATE_EXPERIMENT=approval_ux` is set on the

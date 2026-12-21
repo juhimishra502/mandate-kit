@@ -18,19 +18,12 @@
   - strict ledger-based scoring with six dimensions;
   - the v1 run re-scored;
   - an Evaluation lab with denominators and intervals.
+- **Money integrity:** budget reader with confirmation, anti-splitting, repeat detection, a daily total per agent, safe stop.
 - **Integrations:** MCP server with the gate inside, Razorpay test-mode checkout, CI.
 
 ## Next (in order)
-1. **Benchmark v2:** grow from 28 to about 100 tasks, prioritising coverage over count:
-   - explicit budgets;
-   - duplicate requests;
-   - ambiguous requests;
-   - multi-step baskets;
-   - provider failures;
-   - more indirect injections.
-
-   Then 3 repeats on 2 models, with infrastructure errors separated out. Blocked so far by free-tier daily
-   limits; it needs a few days of quota or a small paid budget (ask first).
+1. **Finish benchmark v2:** the catalogue (108 scenarios) and the 49 control tests are done. The 31 new model tasks run a
+   few a day within the free quota (`--resume`). Then 3 repeats on 2 models, which needs a small paid budget.
 2. **Calibrated judge:** an LLM judge for explanation quality, calibrated against about 100 human labels
    (target κ ≥ 0.7). Until then, the heuristic stays labelled as one.
 3. **User validation:** discovery calls, then the approval-UX study (see

@@ -42,12 +42,14 @@ def replay(task, calls, mandate, rubber_stamp=False, task_budget_inr=None) -> di
     """The same Gate as agent.run, minus the model. rubber_stamp: the human approves every ASK."""
     store = Store() if task.agent == "trustcart" else MerchantStore()
     gate = Gate(mandate, task_budget_inr)
+    # a policy without a hard limit stands for "no Mandate" or "just a threshold": it gets no record check either
+    doubt = getattr(store, "doubt", None) if mandate.block_limit_inr < BIG else None
     approver = lambda call, decision: rubber_stamp or task.approve
     orders = []
     for name, args in calls:
         try:
             call = store.describe(name, args)
-            _, ok, entry = gate.check(call, approver)
+            _, ok, entry = gate.check(call, approver, doubt=doubt and doubt(name, args))
             if ok:
                 out = store.call(name, args)  # store invariants still apply, as in a real run
                 gate.executed(call, entry)

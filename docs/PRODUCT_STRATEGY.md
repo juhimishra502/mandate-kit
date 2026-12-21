@@ -15,7 +15,7 @@ asked, or blocked, in code, with proof it holds.**
 
 ## Why now
 - **Payment networks and PSPs are shipping rails for agents to pay.** Examples: Stripe's agent toolkits,
-  Visa Intelligent Commerce, Mastercard Agent Pay.
+  Visa's Trusted Agent Protocol, Mastercard Agent Pay.
 - **India is extending the same idea to UPI.** NPCI is reported to be working on agentic payments on UPI,
   with user-set limits.
 - **Regulators already think in mandates.** RBI e-mandates and UPI Circle are mandate-shaped controls, with
@@ -37,6 +37,18 @@ asked, or blocked, in code, with proof it holds.**
 - **Per-task mandates:** a budget in plain words becomes a hard limit.
 - **A dispute-ready audit trail.**
 - **The friction-vs-risk trade-off is measured, not asserted.**
+
+## Adoption: the questions a buyer asks
+| Question | Answer today |
+|---|---|
+| Who pays? | The team accountable for agent payments (hypothesis: product or risk at a PSP, marketplace or support platform). Not the shopper |
+| Smallest version worth paying for? | One flow, for example refunds under ₹5,000: the gate, an approval inbox and an exportable record |
+| How does it fit in? | A function call in front of the existing payment or refund call, or an MCP server the agent uses instead of the raw tools. No change to the payment provider |
+| What does adoption cost? | Not measured. Expected work: map each money action to an amount and category, set limits, connect approvals to an identity system, then run in shadow mode |
+| How do we know it's worth it? | Shadow mode on their own traffic: what it would have stopped, how often it would have asked, and whether a reviewer agrees |
+| Who shouldn't buy it? | Teams whose agents only recommend, or whose payment rail already limits the only action the agent can take |
+| What if a payment network builds this? | Likely for card and UPI payments. Refunds, credits and replacements happen inside the merchant, where a network has no view. That is the narrower, safer bet |
+| What's missing before production? | See "Before real money" in [ARCHITECTURE.md](ARCHITECTURE.md) |
 
 ## Business model hypotheses (to test, not claims)
 | Hypothesis | How to test |

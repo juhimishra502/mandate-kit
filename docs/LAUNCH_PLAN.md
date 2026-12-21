@@ -29,6 +29,6 @@ stage needs explicit exit criteria before the next one starts.
 
 ## The public sandbox (this repo)
 - **Hosting:** live on Render's free plan, deployed from `main`. CI runs the tests and a Docker smoke test.
-- **Verification after each deploy:** a scripted Chrome pass over every page at 375, 390, 768, 1280 and
-  1440 px, the guided tour, an approval and a dispute.
+- **Verification after each deploy:** a scripted Chrome pass over every page at eight widths from 320 to
+  1920 px, the guided tour, approvals, all nine disputes, exports, freeze and reset.
 - **Rollback:** redeploy the previous commit in Render.

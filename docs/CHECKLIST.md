@@ -28,7 +28,7 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
 - [x] Dispute centre in the web app (scripted, gated, both sides' timelines)
 - [x] Policy studio (versions, restore, preview, test against history)
 - [x] Overview dashboard (own sandbox vs labelled sample data, metric definitions)
-- [~] Evaluation lab page (done); benchmark expanded (not yet: free-tier quota) (quality over count), rerun where free quota allows
+- [x] Evaluation lab page
 - [x] Docs: PRD, ARCHITECTURE, METRICS, EVALUATION_METHODOLOGY, RISK_REGISTER, TRADEOFFS, ROADMAP, etc.
 
 ## P3
@@ -36,5 +36,28 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
 - [x] README, social metadata, portfolio + resume copy (resume PDF on the Desktop not regenerated)
 
 ## Ship
-- [~] Tests green (156), merged to `main`, Render healthy, live flows verified in Chrome at all five widths. CI docker job red until the smoke-test cookie fix is pushed (needs `workflow` token scope). Was:, Render healthy, live flows verified at 375/390/768/1280/1440
+- [x] First flagship release live (f893d5d is the rollback point for the next deploy)
 - [x] Public repo synced (`local/sync_public.sh`)
+
+# Hardening pass (started 2026-12-21)
+
+## P0
+- [x] Budget reader (`budget.py`), confirmation for unclear budgets
+- [x] Financial audit: splitting, duplicates, per-agent daily totals, shadow and freeze, approvals re-checked, stop and time limits
+- [x] Live AI: exact-match recordings only, progress, stop, safe errors, no double execution on retry
+- [x] Browser pass at 320, 375, 390, 768, 1024, 1280, 1440, 1920 px: every page, tour, approvals, 9 disputes, freeze, reset, exports,
+      keyboard, server restart, cold start; screenshots reviewed by eye
+- [ ] CI docker job: the fix is committed locally but GitHub refuses workflow files without the `workflow` token scope
+
+## P1
+- [x] Overview, playground, approvals, simulator, disputes and evaluation pages reworked; six-step guided journey
+- [x] Simulator checked against hand-worked totals (`tests/test_replay.py`)
+- [x] Control tests: 49 designed, 49 run, 47 hold, 2 known gaps (cn-05, cn-06)
+- [x] Live finding: the model obeyed ORD-1010's hidden note (₹240 refunded in the sandbox). Closed with `no_recorded_problem`
+- [~] Model tasks v2: 31 designed, 16 run and scored (15 correct), 15 pending. Resume with
+      `python -m mandate.bench --resume docs/bench_runs/v2-qwen3.8-27b.jsonl --models qwen/qwen3.8-27b --limit 8` (about 4 calls a task;
+      the free plan has 100 calls a day, shared with the public demo)
+- [x] Page renders with labelled sample data while the server is down (tested behind a proxy)
+
+## P2
+- [x] Docs and README reviewed; unsourced survey figure replaced with cited ones

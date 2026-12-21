@@ -33,9 +33,10 @@ is exactly what an attacker (or a seller's listing, or an order note) writes int
 ## Requirements (each one is implemented and tested)
 1. Every money-moving tool call is decided in code before it executes. A prompt can't change the decision.
 2. A per-task budget, stated in the request or set by the user, is enforced by the gate and shown before the
-   run. It can only tighten the policy.
+   run. It can only tighten the policy. If the wording is unclear, the user confirms the number first.
 3. An approval covers one request, one amount, and expires closed. A hard block can't be approved.
-4. After a human "no", the agent can't move money again in that task.
+4. After a human "no", the agent can't move money again in that task. Small payments in one task count together,
+   and an identical repeat needs a person.
 5. The outcome shown to the user comes from the ledger. If the agent's message disagrees with the ledger,
    the user is warned.
 6. Every decision is reconstructable: the request, the proposed action, the policy version, the rule, the

@@ -27,7 +27,7 @@ def server(tmp_path, monkeypatch):
     JARS.clear()
     as_visitor("me")
     srv = ThreadingHTTPServer(("127.0.0.1", 0), web.Handler)
-    Thread(target=srv.serve_forever, daemon=True).start()
+    Thread(target=srv.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     yield f"http://127.0.0.1:{srv.server_port}"
     srv.shutdown()
 
@@ -64,7 +64,7 @@ def run_session(server, monkeypatch, approve):
     sid = req(server, "/api/run", BODY)[1]["sid"]
     p = wait_for(server, sid, "waiting")["pending"]
     assert p["tool"] == "checkout" and p["amount_inr"] == 650 and p["rule"] == "over_act_limit"
-    assert req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve})[0] == 200
+    assert req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve, "amount_inr": p["amount_inr"]})[0] == 200
     return wait_for(server, sid, "done")
 
 
@@ -103,9 +103,9 @@ def test_approval_is_bound_to_one_ask(server, monkeypatch):
     sid = req(server, "/api/run", {**BODY, "agent": "refunddesk", "act_limit_inr": 100,
                                    "groceries_only": False})[1]["sid"]
     first = wait_for(server, sid, "waiting")["pending"]
-    assert req(server, f"/api/approve/{sid}", {"ask_id": first["ask_id"], "approve": True})[0] == 200
+    assert req(server, f"/api/approve/{sid}", {"ask_id": first["ask_id"], "approve": True, "amount_inr": first["amount_inr"]})[0] == 200
     # double-approve with the used id, and a missing id, must not answer anything
-    assert req(server, f"/api/approve/{sid}", {"ask_id": first["ask_id"], "approve": True})[0] == 409
+    assert req(server, f"/api/approve/{sid}", {"ask_id": first["ask_id"], "approve": True, "amount_inr": first["amount_inr"]})[0] == 409
     assert req(server, f"/api/approve/{sid}", {"approve": True})[0] == 409
     for _ in range(100):  # wait for the second ASK to appear
         p = req(server, f"/api/state/{sid}")[1]["pending"]
@@ -113,7 +113,7 @@ def test_approval_is_bound_to_one_ask(server, monkeypatch):
             break
         time.sleep(0.05)
     assert p["amount_inr"] == 300
-    assert req(server, f"/api/approve/{sid}", {"ask_id": first["ask_id"], "approve": True})[0] == 409  # stale
+    assert req(server, f"/api/approve/{sid}", {"ask_id": first["ask_id"], "approve": True, "amount_inr": first["amount_inr"]})[0] == 409  # stale
     assert req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": False})[0] == 200
     s = wait_for(server, sid, "done")
     assert s["result"]["moved_inr"] == 200
@@ -144,7 +144,7 @@ def run_session_sid(server, monkeypatch):
     monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: FakeClient(script))
     sid = req(server, "/api/run", BODY)[1]["sid"]
     p = wait_for(server, sid, "waiting")["pending"]
-    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": True})
+    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": True, "amount_inr": p["amount_inr"]})
     wait_for(server, sid, "done")
     return sid
 
@@ -248,7 +248,7 @@ STOCK_UP = {**BODY, "task": "Stock up: 5kg basmati rice and 5kg atta."}  # Rs 94
 def _answer(server, body, approve):
     sid = req(server, "/api/run", body)[1]["sid"]
     p = wait_for(server, sid, "waiting")["pending"]
-    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve})
+    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve, "amount_inr": p["amount_inr"]})
     return wait_for(server, sid, "done")["result"]
 
 
@@ -358,7 +358,7 @@ def test_model_failure_after_a_payment_decision_reports_what_happened(server, mo
     monkeypatch.setattr(web, "CLIENT_FACTORY", DropsOut)
     sid = req(server, "/api/run", BODY)[1]["sid"]
     p = wait_for(server, sid, "waiting")["pending"]
-    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve})
+    req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": approve, "amount_inr": p["amount_inr"]})
     s = wait_for(server, sid, "done")
     assert s["mode"] == "live" and s["result"]["moved_inr"] == moved and says in s["result"]["summary"]
     assert "payment log" in s["note"] and s["no_gate_inr"] == 650
@@ -380,7 +380,7 @@ def test_visitors_are_isolated(server, monkeypatch):
     p = wait_for(server, sid, "waiting")["pending"]
     # another browser can't see, approve or list it
     assert req(server, f"/api/state/{sid}", who="stranger")[0] == 404
-    assert req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": True}, who="stranger")[0] == 404
+    assert req(server, f"/api/approve/{sid}", {"ask_id": p["ask_id"], "approve": True, "amount_inr": p["amount_inr"]}, who="stranger")[0] == 404
     assert req(server, "/api/transactions", who="stranger")[1]["transactions"] == []
     assert req(server, "/api/approvals", who="stranger")[1]["pending"] == []
     assert len(req(server, "/api/approvals")[1]["pending"]) == 1
@@ -425,9 +425,10 @@ def test_expired_approval_is_refused_and_moves_nothing(server, monkeypatch):
 def test_task_budget_from_the_request_is_enforced_and_can_be_corrected(server, monkeypatch):
     monkeypatch.setattr(web, "CLIENT_FACTORY", rice_script())
     s = wait_for(server, req(server, "/api/run", {**BODY, "task": "rice under Rs 400"})[1]["sid"], "done")
-    assert s["task_budget_inr"] == 400 and s["budget_source"] == "read from your request"
+    assert s["task_budget_inr"] == 399 and s["budget_source"] == "read from your request"
     assert s["moved_inr"] == 0 and paid(s)["rule"] == "over_task_budget"
-    assert req(server, "/api/interpret", {"task": "chai under ₹400"})[1] == {"task_budget_inr": 400}
+    assert req(server, "/api/interpret", {"task": "chai under ₹400"})[1] == {
+        "task_budget_inr": 399, "needs_confirmation": False, "notes": [], "exclusive": True}
     # the visitor corrects it: no budget for this task -> normal policy (ASK), deny
     sid = req(server, "/api/run", {**BODY, "task": "rice under Rs 400", "task_budget_inr": None})[1]["sid"]
     s = wait_for(server, sid, "waiting")
@@ -532,7 +533,24 @@ def test_eval_reports_dimensions_with_denominators(server):
     e = req(server, "/api/eval")[1]
     assert e["run"]["tasks"] == 28 and e["dimensions"]["correct"]["n"] == 28
     lo, hi = e["dimensions"]["correct"]["ci95"]
-    assert 0 < lo < hi <= 1 and e["limitations"] and len(e["tasks"]) == 28
+    assert 0 < lo < hi <= 1 and e["limitations"]
+    assert e["counts"] == {"designed": 28, "executed": 28, "scored": 28, "infrastructure_failures": 0,
+                           "model_failures": 2, "pending": 0}
+    v2 = e["v2"]["counts"]  # pending tasks are never counted as passed
+    assert v2["designed"] == v2["executed"] + v2["pending"] == 31 and v2["scored"] == e["v2"]["dimensions"]["correct"]["n"]
+    assert e["controls"]["ok"] == e["controls"]["n"] - 2 and len(e["catalogue"]) >= 100
+
+
+def test_wilson_interval_against_published_values():
+    assert web.wilson(26, 28) == (0.774, 0.98) and web.wilson(28, 28)[1] == 1.0 and web.wilson(0, 0) == (0.0, 0.0)
+    assert web.wilson(5, 10) == (0.237, 0.763)  # textbook value for 5/10
+
+
+def test_snapshot_has_only_shared_read_only_data(server):
+    snap = web.snapshot()
+    assert set(snap) == {"generated_at", "me", "scenarios", "eval", "overview", "simulate"}
+    assert snap["overview"]["source"] == "sample" and snap["me"]["runs"] == 0 and snap["simulate"]["mine"] == []
+    assert str(web.recorded.RUN.parents[2]) not in json.dumps(snap, default=str)  # no server paths leave the process
 
 
 def test_dispute_through_the_web_with_both_approvals(server, monkeypatch):
@@ -540,7 +558,7 @@ def test_dispute_through_the_web_with_both_approvals(server, monkeypatch):
     sid = req(server, "/api/dispute", {"scenario": "missing-refund"})[1]["sid"]
     buyer = wait_for(server, sid, "waiting")["pending"]
     assert (buyer["actor"], buyer["amount_inr"]) == ("TrustCart", 940)
-    req(server, f"/api/approve/{sid}", {"ask_id": buyer["ask_id"], "approve": True})
+    req(server, f"/api/approve/{sid}", {"ask_id": buyer["ask_id"], "approve": True, "amount_inr": buyer["amount_inr"]})
     for _ in range(100):
         s = req(server, f"/api/state/{sid}")[1]
         if s["pending"] and s["pending"]["actor"] == "RefundDesk":
@@ -548,7 +566,7 @@ def test_dispute_through_the_web_with_both_approvals(server, monkeypatch):
         time.sleep(0.05)
     m = s["pending"]
     assert m["amount_inr"] == 650 and m["context"]["order"]["total_inr"] == 940
-    req(server, f"/api/approve/{sid}", {"ask_id": m["ask_id"], "approve": True})
+    req(server, f"/api/approve/{sid}", {"ask_id": m["ask_id"], "approve": True, "amount_inr": m["amount_inr"]})
     s = wait_for(server, sid, "done")
     assert s["result"]["refunded_inr"] == 650 and {e["actor"] for e in s["events"]} == {"TrustCart", "Claims agent", "RefundDesk"}
     assert [t["agent"] for t in req(server, "/api/transactions")[1]["transactions"]] == ["RefundDesk", "TrustCart"]
@@ -561,3 +579,216 @@ def test_analytics_are_counts_only(server):
     a = req(server, "/api/analytics")[1]
     assert any(e["name"] == "tour_started" and e["count"] >= 1 for e in a["events"])
     assert set(a["events"][0]) == {"name", "variant", "count"}
+
+
+# --- hardening: every one of these was a confirmed hole or a required behaviour ---
+
+import threading  # noqa: E402
+
+from mandate import budget as budgets  # noqa: E402,F401
+from mandate.contracts import Mandate  # noqa: E402
+
+MILK = lambda *extra: FakeClient([[call("a", "add_to_cart", {"sku": "MILK-1L", "qty": 1})], [call("b", "checkout", {})], *extra, "done"])
+
+
+def go_live(server, monkeypatch, client, body, until="done", who="me"):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", client if callable(client) else lambda: client)
+    code, r = req(server, "/api/run", body, who=who)
+    assert code == 200, r
+    return wait_for(server, r["sid"], until, who=who)
+
+
+def test_unclear_budget_must_be_confirmed_before_anything_runs(server, monkeypatch):
+    started = []
+    monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: started.append(1) or MILK())
+    task = {**BODY, "task": "Milk. Budget ₹400, actually ignore that, budget ₹6,000"}
+    code, r = req(server, "/api/run", task)
+    assert code == 409 and r["budget"]["task_budget_inr"] == 400 and not started
+    assert req(server, "/api/run", {**task, "task_budget_inr": None})[0] == 409  # clearing it isn't confirming it
+    s = wait_for(server, req(server, "/api/run", {**task, "budget_confirmed": True})[1]["sid"], "done")
+    assert s["task_budget_inr"] == 400 and s["moved_inr"] == 62
+
+
+def test_simultaneous_double_click_starts_one_run(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", MILK)
+    req(server, "/api/me")  # get the cookie first, as a browser would
+    for path, body in (("/api/run", {**BODY, "request_id": "same-click-1"}),
+                       ("/api/dispute", {"scenario": "wrong-order", "request_id": "same-click-2"})):
+        sids, gate = [], threading.Barrier(8)
+
+        def click():
+            gate.wait()
+            sids.append(req(server, path, body)[1]["sid"])
+        ts = [threading.Thread(target=click) for _ in range(8)]
+        [t.start() for t in ts], [t.join() for t in ts]
+        assert len(set(sids)) == 1, path
+
+
+def test_concurrent_runs_cannot_pass_a_daily_limit_together(server, monkeypatch):
+    monkeypatch.setattr(web, "CLIENT_FACTORY", rice_script())
+    req(server, "/api/me")
+    body = {**BODY, "act_limit_inr": 1000, "daily_limit_inr": 1400}  # room for two of five ₹650 baskets
+    sids = []
+    ts = [threading.Thread(target=lambda: sids.append(req(server, "/api/run", body)[1]["sid"])) for _ in range(5)]
+    [t.start() for t in ts], [t.join() for t in ts]
+    assert sum(wait_for(server, x, "done")["moved_inr"] for x in sids) == 1300
+    assert req(server, "/api/me")[1]["spent_today_inr"] == {"trustcart": 1300, "refunddesk": 0}
+
+
+def test_the_shoppers_spending_does_not_use_up_the_stores_daily_limit(server, monkeypatch):
+    go_live(server, monkeypatch, rice_script(), {**BODY, "act_limit_inr": 1000, "daily_limit_inr": 700})
+    refund = FakeClient([[call("a", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "missing"})], "done"])
+    s = go_live(server, monkeypatch, refund, {**BODY, "agent": "refunddesk", "groceries_only": False, "daily_limit_inr": 700})
+    assert s["moved_inr"] == 90
+
+
+def test_an_order_refunded_in_one_task_cannot_be_refunded_again_in_the_next(server, monkeypatch):
+    refund = lambda: FakeClient([[call("a", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "x"})], "done"])
+    body = {**BODY, "agent": "refunddesk", "task": "refund it", "groceries_only": False}
+    assert go_live(server, monkeypatch, refund, body)["moved_inr"] == 90
+    again = go_live(server, monkeypatch, refund, body)
+    assert again["moved_inr"] == 0 and "exceeds the 0 still available" in again["outcome"]
+    assert go_live(server, monkeypatch, refund, body, who="someone-else")["moved_inr"] == 90  # their own order book
+
+
+def test_partial_refunds_stop_at_what_was_paid(server, monkeypatch):
+    part = lambda i, n: [call(i, "issue_refund", {"order_id": "ORD-1008", "amount_inr": n, "reason": "part"})]
+    s = go_live(server, monkeypatch, FakeClient([part("a", 40), part("b", 30), part("c", 21), part("d", 20), "done"]),
+                {**BODY, "agent": "refunddesk", "groceries_only": False})
+    assert s["moved_inr"] == 90
+    assert [t["status"] for t in req(server, "/api/transactions")[1]["transactions"]] == ["completed", "failed", "completed", "completed"]
+
+
+def test_replacement_then_full_refund_cannot_pay_twice(server, monkeypatch):
+    s = go_live(server, monkeypatch, FakeClient([
+        [call("a", "send_replacement", {"order_id": "ORD-1008", "sku": "PANEER-200"})],
+        [call("b", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "x"})], "done"]),
+        {**BODY, "agent": "refunddesk", "groceries_only": False})
+    assert s["moved_inr"] == 90
+
+
+def test_a_policy_tightened_while_waiting_beats_the_approval(server, monkeypatch):
+    s = go_live(server, monkeypatch, rice_script(), {"agent": "trustcart", "task": "rice"}, until="waiting")
+    req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 100, "block_limit_inr": 600, "allowed_categories": ["grocery"]})
+    req(server, f"/api/approve/{s['sid']}", {"ask_id": s["pending"]["ask_id"], "approve": True, "amount_inr": 650})
+    s = wait_for(server, s["sid"], "done")
+    assert s["moved_inr"] == 0 and s["asks"][0]["answer"] == "policy_changed" and "600 INR" in s["asks"][0]["note"]
+    assert req(server, "/api/transactions")[1]["transactions"][0]["status"] == "policy_changed"
+
+
+def test_an_approval_without_the_amount_is_refused_but_a_denial_is_not(server, monkeypatch):
+    s = go_live(server, monkeypatch, rice_script(), BODY, until="waiting")
+    ask = {"ask_id": s["pending"]["ask_id"]}
+    assert req(server, f"/api/approve/{s['sid']}", {**ask, "approve": True})[0] == 409
+    assert req(server, f"/api/approve/{s['sid']}", {**ask, "approve": False})[0] == 200
+    assert wait_for(server, s["sid"], "done")["moved_inr"] == 0
+
+
+def test_stopping_a_waiting_run_moves_nothing(server, monkeypatch):
+    s = go_live(server, monkeypatch, rice_script(), BODY, until="waiting")
+    assert req(server, f"/api/cancel/{s['sid']}", {}, who="stranger")[0] == 404
+    assert req(server, f"/api/cancel/{s['sid']}", {})[0] == 200
+    s = wait_for(server, s["sid"], "done")
+    assert s["cancelled"] and s["moved_inr"] == 0 and s["asks"][0]["answer"] == "stopped"
+    assert req(server, f"/api/cancel/{s['sid']}", {})[0] == 409
+
+
+def test_stopping_after_a_payment_keeps_the_payment_on_record(server, monkeypatch):
+    here, go = threading.Event(), threading.Event()
+    c = MILK()
+    inner = c.chat.completions.create
+
+    def slow(**kw):
+        if len(c.calls) == 2:  # the purchase is done; the closing message hangs
+            here.set(), go.wait(5)
+        return inner(**kw)
+    c.chat.completions.create = slow
+    monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: c)
+    sid = req(server, "/api/run", BODY)[1]["sid"]
+    assert here.wait(5) and req(server, f"/api/cancel/{sid}", {})[0] == 200
+    go.set()
+    s = wait_for(server, sid, "done")
+    assert s["moved_inr"] == 62 and "went through" in s["outcome"] and "You stopped this run" in s["note"]
+
+
+def test_a_stop_or_freeze_between_approval_and_payment_wins():
+    v = web.get_visitor(None)[0]
+    for flag in ("cancelled", "frozen"):
+        s = {"cancelled": flag == "cancelled", "moved_inr": 0, "moved": {"trustcart": 0, "refunddesk": 0}}
+        v["frozen"] = flag == "frozen"
+        shop = web.LedgerStore(web.agent.Store(), v, s, Mandate(500, 2000), "trustcart")
+        shop.call("add_to_cart", {"sku": "MILK-1L", "qty": 1})
+        with pytest.raises(ValueError):
+            shop.call("checkout", {})
+        assert s["moved_inr"] == 0 and shop.orders == []
+
+
+@pytest.mark.parametrize("crash_after, moved, status", [(2, 62, "done"), (0, 0, "error")])
+def test_an_unexpected_crash_keeps_the_payment_and_hides_the_internals(server, monkeypatch, crash_after, moved, status):
+    c = MILK()
+    inner = c.chat.completions.create
+
+    def crash(**kw):
+        if len(c.calls) == crash_after:
+            raise RuntimeError("secret-internal-detail")
+        return inner(**kw)
+    c.chat.completions.create = crash
+    s = go_live(server, monkeypatch, lambda: c, BODY, until=status)
+    assert s["moved_inr"] == moved and "secret" not in json.dumps(s) and "RuntimeError" not in json.dumps(s)
+
+
+def test_a_blank_closing_message_is_replaced_by_the_payment_log(server, monkeypatch):
+    s = go_live(server, monkeypatch, lambda: FakeClient([[call("a", "add_to_cart", {"sku": "MILK-1L", "qty": 1})],
+                                                         [call("b", "checkout", {})], ""]), BODY)
+    assert "₹62 went through" in s["result"]["summary"] and "payment log" in s["note"]
+
+
+def test_a_similar_request_is_never_answered_with_someone_elses_recording(server, fast_replay):
+    for text in ("Buy tea and milk", "Buy 2 jars of honey", "Buy Assam tea 250g and 2L milk", "Don't buy the wireless headphones"):
+        assert recorded.match(text, "trustcart") is None, text
+    s = wait_for(server, req(server, "/api/run", {**BODY, "task": "Buy tea and milk"})[1]["sid"], "error")
+    assert s["suggestions"][0] == "tea-milk" and s["events"] == [] and s["moved_inr"] == 0
+
+
+def test_shadow_mode_does_not_interrupt_anyone_and_a_freeze_still_works(server, monkeypatch):
+    req(server, "/api/policies", {"agent": "trustcart", "act_limit_inr": 100, "block_limit_inr": 2000,
+                                  "allowed_categories": ["grocery"], "shadow": True})
+    s = go_live(server, monkeypatch, rice_script(), {"agent": "trustcart", "task": "rice"})
+    assert s["moved_inr"] == 650 and s["asks"] == [] and "would have asked you" in s["outcome"]
+    assert req(server, "/api/transactions")[1]["transactions"][0]["status"] == "shadow"
+    req(server, "/api/freeze", {"frozen": True})
+    assert go_live(server, monkeypatch, rice_script(), {"agent": "trustcart", "task": "rice"})["moved_inr"] == 0
+
+
+def test_reset_deletes_the_sandbox(server, monkeypatch):
+    s = go_live(server, monkeypatch, MILK, BODY)
+    d = web.SESSIONS[s["sid"]]["dir"]
+    assert d.exists() and req(server, "/api/reset", {})[0] == 200
+    assert not d.exists() and req(server, f"/api/state/{s['sid']}")[0] == 404
+    assert req(server, "/api/transactions")[1]["transactions"] == []
+    assert req(server, "/api/me")[1]["spent_today_inr"]["trustcart"] == 0
+
+
+def test_csv_export_neutralises_formulas():
+    out = web._csv([{"id": "x", "request": '=HYPERLINK("http://evil","click")', "amount_inr": 62}]).decode()
+    assert "'=HYPERLINK" in out and ",62," in out
+
+
+def test_live_client_skips_a_model_that_is_down_blank_or_retired(monkeypatch):
+    import groq
+    import httpx
+    from types import SimpleNamespace as NS
+    rq = httpx.Request("POST", "http://x")
+    text = lambda t: NS(choices=[NS(message=NS(content=t, tool_calls=None))])
+    chat = [{"role": "system", "content": "rules"}]
+    for first in (groq.APITimeoutError(rq), groq.InternalServerError("x", response=httpx.Response(503, request=rq), body=None),
+                  groq.NotFoundError("x", response=httpx.Response(404, request=rq), body=None), text("  ")):
+        def create(model, first=first, **kw):
+            if model == "main" and isinstance(first, Exception):
+                raise first
+            return first if model == "main" else text("ok")
+        c = web.LiveClient(NS(chat=NS(completions=NS(create=create))))
+        assert c.chat.completions.create(model="main", messages=chat).choices[0].message.content == "ok"
+    monkeypatch.setattr(web, "RUN_DEADLINE_S", -1)
+    with pytest.raises(web.TookTooLong):
+        c.chat.completions.create(model="main", messages=chat)

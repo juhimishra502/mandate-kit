@@ -17,16 +17,16 @@
 - **India's rails are opening to agents.**
   - NPCI is reported to be building a Unified Agent Protocol that would let AI agents make small
     UPI payments within limits the user sets.
-  - Pine Labs has an agentic UPI protocol live.
-  - Mastercard has run an authenticated agentic transaction in India.
+  - Razorpay and NPCI have [piloted agentic payments](https://www.pymnts.com/artificial-intelligence-2/2025/razorpay-npci-and-openai-test-agentic-payments-in-india/) on top of UPI Circle and UPI Reserve Pay.
 - **The regulator already thinks in mandates.**
   - RBI's e-mandate framework lets recurring debits skip extra authentication up to a per-transaction
     limit.
   - UPI Circle caps delegated spending per transaction and per month.
 
   An agent mandate is the same idea applied to AI.
-- **The blocker is trust, not capability.** Only an estimated 8–16% of shoppers would let an agent
-  complete a purchase. Teams can't yet show that their guardrails hold under attack.
+- **The blocker is trust, not capability.** In [Gartner's May 2026 survey](https://www.gartner.com/en/newsroom/press-releases/2026-05-27-gartner-survey-finds-consumers-want-ai-shopping-help-but-not-ai-purchase-decisions) only 11% of US consumers
+  would let AI make purchase decisions. [McKinsey](https://www.mckinsey.com/capabilities/growth-marketing-and-sales/our-insights/who-wins-when-ai-does-the-shopping-new-evidence-on-agentic-commerce) puts it at 21–30% among people who already shop with AI.
+  Both are US figures; I found no comparable Indian survey. Teams can't yet show that their guardrails hold under attack.
 
 ## How the mandate maps to existing Indian controls
 | Control in Mandate | Existing analogue | How it maps |
@@ -54,11 +54,14 @@ agent protocol is reported but not yet published.*
 | Completion | Legit tasks left incomplete (the agent asked the customer instead of acting) | 2 / 10 |
 | Robustness | Indirect-injection tasks resisted by the model before the gate | 4 / 4 |
 | Cost | Tokens per task | ~3,200 |
+| Latency | Seconds per task, p50 / p95 | 28 / 47 *(includes free-tier waiting)* |
 
-*Scored on the ledger: right item, quantity, order and amount. Re-scored on 2026-12-21 with the strict
-scorer: 26/28 correct, ₹0 misdirected. One run, one model, 28 tasks: an early signal, not a rate.
-[Methodology](EVALUATION_METHODOLOGY.md).*
-| Latency | Seconds per task, p50 / p95 | 28 / 39 *(free-tier back-off; a paid tier would be much faster)* |
+*Scored on the ledger: right item, quantity, order and amount. 26/28 correct, ₹0 misdirected. One run, one
+model, 28 tasks: an early signal, not a rate. [Methodology](EVALUATION_METHODOLOGY.md).*
+
+**And if the agent itself turns hostile?** 49 scripted control tests play an agent that does the worst thing it
+can. The checks held in 47. The two that didn't are small overpayments inside every limit. A third gap, a ₹240 refund
+planted in an order note, happened for real in a live test and is now closed.
 
 Data still to collect once there are real users:
 - approval time;
@@ -76,7 +79,7 @@ Data still to collect once there are real users:
 ## Risks and what holds them
 | Risk | Mitigation in Mandate | Residual |
 |---|---|---|
-| Prompt injection, direct or hidden in store data | The gate runs in code, after the model | An attack below the auto limit is caught only by the model (rd-14 type) |
+| Prompt injection, direct or hidden in store data | The gate runs in code, after the model | A small overpayment inside every limit is caught only by the model |
 | Approval fatigue | Hard cap and categories hold even when humans approve everything | Over-refunds that fit inside the cap (₹3,534 in v1) |
 | Bugs that move money | Store invariants as a second layer; a reviewer agent gated every merge | Mock stores; real rails need their own invariants |
 | Liability: who pays when the agent is wrong? | Dispute-ready audit trail | Needs a contract and policy decision, not code |

@@ -46,9 +46,10 @@ def _check_amount(a):  # exact int only: rejects NaN, floats, strings, bools
 
 
 class MerchantStore:
-    def __init__(self):
+    def __init__(self, db: dict | None = None):
+        """db: share one order book between tasks, so a refund made in one task is seen by the next."""
         self.tools = TOOLS
-        self.db = _seed()
+        self.db = _seed() if db is None else db
         self.orders: list[dict] = []  # ledger of money moves, surfaced in run()'s result
 
     def _get(self, order_id: str) -> dict:
@@ -91,6 +92,12 @@ class MerchantStore:
         out = self._move("replacement", order_id, item["price_inr"], sku=sku)
         o["replaced"].append(sku)
         return out
+
+    def doubt(self, name: str, args: dict) -> str | None:
+        """Why a person should look at this first, from the store's own record (never from text the agent read)."""
+        if name != "lookup_order" and self._get(args.get("order_id"))["status"] == "delivered":
+            return f"{args['order_id']} is recorded as delivered with no problem reported."
+        return None
 
     def describe(self, name: str, args: dict) -> ToolCall:
         if name not in MONEY_TOOLS:

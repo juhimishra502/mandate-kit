@@ -1,5 +1,8 @@
 # Gap assessment (2026-12-21)
 
+*A record of the first audit. All ten P0 gaps below were fixed the same day; a second review found more, listed in the Evaluation
+lab under "What went wrong" and in [CHECKLIST.md](CHECKLIST.md).*
+
 Baseline: `main` at `c50be4f`. 93 tests pass, CI is green, and https://mandate-demo.onrender.com is live
 (Render free plan, cold start about 10–60 s). This document covers what was found and what is fixed first.
 Progress is tracked in [CHECKLIST.md](CHECKLIST.md).

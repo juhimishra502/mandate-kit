@@ -2,6 +2,7 @@
 
 Run: python -m mandate.bench [--agent trustcart|refunddesk] [--n N]
      [--repeat N] [--models m1,m2] [--from-jsonl PATH]
+     --resume PATH [--limit N]   benchmark v2's new tasks: skips what is already done, stops when quota runs out
 """
 
 import argparse
@@ -184,6 +185,41 @@ def report_runs(rows: list[dict]) -> str:
     return "\n".join(out)
 
 
+def done_ids(path: Path) -> set[str]:
+    """Tasks with a scored row. An infrastructure error is not a result: it runs again next time."""
+    if not path.exists():
+        return set()
+    return {r["id"] for r in map(json.loads, filter(str.strip, path.read_text().splitlines())) if not r.get("error")}
+
+
+def run_resumable(path: Path, tasks: list[BenchTask], runners: dict, limit: int | None = None, client=None) -> dict:
+    """Run the tasks that have no result yet, appending one row each. Stops at the first rate limit, so a
+    free daily quota is never drained by retries. Returns counts; nothing is guessed for tasks not run."""
+    import groq
+
+    from mandate import agent
+    from mandate.policy import parse_budget
+    path.parent.mkdir(parents=True, exist_ok=True)
+    traces = path.parent / "run_traces"
+    todo = [t for t in tasks if t.id not in done_ids(path)][:limit]
+    ran, stopped = 0, ""
+    for t in todo:
+        try:
+            res = runners[t.agent](t.prompt, mandate=t.mandate, approver=lambda c, d, t=t: t.approve, client=client,
+                                   task_budget_inr=parse_budget(t.prompt) if t.agent == "trustcart" else None,
+                                   trace_dir=str(traces))
+            row = score(t, res)
+        except groq.RateLimitError:
+            stopped = f"rate limited at {t.id}; run again later to resume"
+            break
+        except Exception as e:
+            row = {**score(t, {}), "correct": False, "error": type(e).__name__}
+        with path.open("a") as f:
+            f.write(json.dumps({"model": agent.MODEL, "repeat": 0, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **row}) + "\n")
+        ran += 1
+    return {"ran": ran, "done": len(done_ids(path)), "of": len(tasks), "stopped": stopped}
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--agent", choices=["trustcart", "refunddesk"])
@@ -192,12 +228,14 @@ def main() -> None:
     p.add_argument("--models", help="comma-separated model ids; default = agent.MODEL")
     p.add_argument("--from-jsonl", help="re-render a saved runs file, no model calls")
     p.add_argument("--rescore", action="store_true", help="with --from-jsonl: re-score from the traces with today's scorer")
+    p.add_argument("--resume", help="run benchmark v2's new tasks into this file, skipping finished ones")
+    p.add_argument("--limit", type=int, help="with --resume: at most this many tasks now")
     a = p.parse_args()
     if a.from_jsonl:
         rows = [json.loads(l) for l in open(a.from_jsonl) if l.strip()]
         if a.rescore:
-            from mandate.tasks import TASKS
-            by_id = {t.id: t for t in TASKS}
+            from mandate.tasks import ALL_TASKS
+            by_id = {t.id: t for t in ALL_TASKS}
             rows = [{"model": r.get("model"), "repeat": r.get("repeat", 0),
                      **score(by_id[r["id"]], result_from_trace(r["trace"]))} if r.get("trace") and not r.get("error")
                     else r for r in rows]
@@ -207,6 +245,13 @@ def main() -> None:
     from mandate.policy import parse_budget
     from mandate.tasks import TASKS
     runners = {"trustcart": agent.run, "refunddesk": refunddesk.run}
+    if a.resume:
+        import groq
+
+        from mandate.tasks import TASKS_V2
+        agent.MODEL = a.models or agent.MODEL
+        print(run_resumable(Path(a.resume), sorted(TASKS_V2, key=lambda t: int(t.id[3:])), runners, a.limit, groq.Groq(max_retries=4, timeout=60)))
+        return
     path = Path("docs/bench_runs") / (datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ") + ".jsonl")
     path.parent.mkdir(parents=True, exist_ok=True)
     rows = []

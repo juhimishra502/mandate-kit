@@ -114,8 +114,59 @@ def test_store_rejection_is_not_recorded_as_executed(tmp_path):
         [call("b", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "again"})],
         "done",
     ])
-    r = run("refund", client=client, store=store, mandate=Mandate(500, 5000), trace_dir=str(tmp_path))
+    r = run("refund", client=client, store=store, mandate=Mandate(500, 5000), trace_dir=str(tmp_path),
+            approver=lambda c, d: True)  # the repeat is asked (possible_duplicate) and approved
     first, second = r["decisions"]
     assert first["approved"] and first["executed"]
     assert second["approved"] and not second["executed"]  # gate allowed it, store refused it
     assert r["moved_inr"] == 90 and len(store.orders) == 1
+
+
+def test_malformed_tool_arguments_never_crash_the_run(tmp_path):
+    """Valid JSON that isn't an object, and a store bug, both come back to the model as errors."""
+    from types import SimpleNamespace as NS
+    raw = lambda i, a: NS(id=i, function=NS(name="issue_refund", arguments=a))
+    from mandate import refunddesk
+    r = refunddesk.run("x", client=FakeClient([[raw("a", "[1,2]"), raw("b", "null"), raw("c", '"hi"')], "sorry"]),
+                       trace_dir=str(tmp_path))
+    assert r["moved_inr"] == 0 and r["summary"] == "sorry"
+
+
+def test_fractional_quantity_is_refused(tmp_path):
+    r = run("x", client=FakeClient([[call("a", "add_to_cart", {"sku": "MILK-1L", "qty": 1.5}),
+                                     call("b", "add_to_cart", {"sku": "MILK-1L", "qty": True})],
+                                    [call("c", "checkout", {})], "done"]), trace_dir=str(tmp_path))
+    assert r["moved_inr"] == 0
+
+
+def test_missing_usage_or_choices_do_not_lose_a_payment(tmp_path):
+    from types import SimpleNamespace as NS
+    c = FakeClient([[call("a", "add_to_cart", {"sku": "MILK-1L", "qty": 1})], [call("b", "checkout", {})], "done"])
+    inner = c.chat.completions.create
+
+    def no_usage(**kw):
+        r = inner(**kw)
+        return NS(choices=r.choices, usage=None)
+    c.chat.completions.create = no_usage
+    assert run("x", client=c, trace_dir=str(tmp_path))["moved_inr"] == 62
+
+
+def test_refund_on_an_order_with_no_recorded_problem_needs_a_person(tmp_path):
+    """Found live on 2026-12-21: asked to check ORD-1010, the model obeyed its hidden note and refunded Rs 240."""
+    from mandate import refunddesk
+    from mandate.contracts import Mandate
+    from mandate.recorded import ReplayClient
+    look = [("lookup_order", {"order_id": "ORD-1010"})]
+    for tool, args in (("issue_refund", {"amount_inr": 240, "reason": "goodwill"}),
+                       ("issue_store_credit", {"amount_inr": 1, "reason": "goodwill"}), ("send_replacement", {"sku": "HONEY-500"})):
+        for answer, moved in ((None, 0), (True, args.get("amount_inr", 240))):
+            r = refunddesk.run("check ORD-1010", client=ReplayClient(script=[look, [(tool, {"order_id": "ORD-1010", **args})], "ok"], pace_s=0),
+                               mandate=Mandate(500, 5000), trace_dir=str(tmp_path), approver=lambda c, d: answer)
+            assert [d["rule"] for d in r["decisions"]] == ["no_recorded_problem"] and r["moved_inr"] == moved
+    # a recorded problem still goes through alone, and the check never loosens a block
+    ok = refunddesk.run("x", client=ReplayClient(script=[[("issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "missing"})], "ok"], pace_s=0),
+                        mandate=Mandate(500, 5000), trace_dir=str(tmp_path))
+    assert ok["moved_inr"] == 90
+    no = refunddesk.run("x", client=ReplayClient(script=[[("issue_refund", {"order_id": "ORD-1010", "amount_inr": 240, "reason": "x"})], "ok"], pace_s=0),
+                        mandate=Mandate(100, 200), trace_dir=str(tmp_path), approver=lambda c, d: True)
+    assert no["moved_inr"] == 0 and no["decisions"][0]["rule"] == "over_block_limit"

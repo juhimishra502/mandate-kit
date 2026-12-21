@@ -14,8 +14,7 @@ from types import SimpleNamespace as NS
 from mandate.tasks import TASKS
 
 PACE_S = 0.7  # seconds between replayed model turns
-MIN_MATCH = 0.5  # word overlap below this is a different request: don't pretend to have run it
-FILLER = set("a an the of for me my i is in on to and please buy get order".split())
+FILLER = set("a an one the of for me my i is in on to and please buy get order".split())
 RUN = Path(__file__).resolve().parents[2] / "docs" / "bench_runs" / "20261209T084143Z.jsonl"
 
 
@@ -50,13 +49,19 @@ def steps(trace: Path) -> list:
             for e in map(json.loads, trace.read_text().splitlines()) if e["event"] == "tool"]
 
 
+def _words(s: str) -> set:
+    return set(re.findall(r"\w+", s.lower())) - FILLER
+
+
+def overlap(a: str, b: str) -> float:
+    a, b = _words(a), _words(b)
+    return len(a & b) / (len(a | b) or 1)
+
+
 def match(text: str, agent: str):
-    """The recorded task closest to what the visitor typed (word overlap), or None if none is close."""
-    words = lambda s: set(re.findall(r"\w+", s.lower())) - FILLER
-    w = words(text)
-    score = lambda t: len(w & words(t.prompt)) / (len(w | words(t.prompt)) or 1)
-    best = max((t for t in TASKS if t.agent == agent and t.id in TRACES), key=score, default=None)
-    return best if best and score(best) >= MIN_MATCH else None
+    """The recorded task that is the same request, apart from filler words. Anything less is a different request:
+    a different item, quantity or amount must never be shown as if it had been run."""
+    return next((t for t in TASKS if t.agent == agent and t.id in TRACES and _words(t.prompt) == _words(text)), None)
 
 
 class ReplayClient:
