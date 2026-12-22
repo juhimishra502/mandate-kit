@@ -1,11 +1,11 @@
 # Render's free plan sleeps after 15 idle minutes, so the first visitor waits about a minute.
-# Visit the Mandate and Vendrax demos every 10 minutes during Indian working hours
-# (09:30-18:30 IST). About 9 h x 2 services x 31 days = 560 of Render's 750 free hours a month:
-# do not widen the window or add services without redoing that sum.
+# Visit the Mandate demo every 10 minutes from 06:30 to 00:30 IST (Vendrax moved to Vercel).
+# About 18 h x 31 days = 558 of Render's 750 free hours a month: do not widen the window
+# or add services without redoing that sum.
 name: Keep demos awake
 on:
   schedule:
-    - cron: "*/10 4-12 * * *"
+    - cron: "*/10 1-18 * * *"
   workflow_dispatch:
 jobs:
   ping:
@@ -13,6 +13,6 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: |
-          for url in https://mandate-demo.onrender.com/ https://vendrax-p9j1.onrender.com/api/health; do
+          for url in https://mandate-demo.onrender.com/; do
             curl -s -o /dev/null -m 120 -w "$url %{http_code} %{time_total}s\n" "$url" || true
           done
