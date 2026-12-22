@@ -92,7 +92,9 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
       Fixes: phone definition lists, sidebar scroll on short screens, doc links (memo, methodology, architecture)
 - [x] Poll race fixed (a finished run could show "No money moved" for one poll); found as a flaky CI failure
 - [x] One live check of an open request on the deployed site: one approval for the agent's ₹270 cart, words matched the ledger
-- [ ] Keep-awake workflow reviewed against the host's terms
+- [x] Keep-awake workflow (public repo) reviewed: scheduled pings to stop free-plan sleep are discouraged by the host and
+      conflict with the no-artificial-traffic rule. Disabled on 2026-12-22 (kept in the repo, can be re-enabled). Cold start
+      is handled in the page: readable at once with sample data, the first demo run waits for the server (about a minute)
 
 ## P2
 - [x] Research kit: plan, 15-minute script with 7 tasks, note sheet, experiment design, invitation draft (nothing sent, nothing run)
