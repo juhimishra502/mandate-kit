@@ -169,6 +169,12 @@ The brief's 19 cases, each with a scripted agent cart, through the real gate und
   greetings and "don't buy" (4) are blocked, never asked. The remaining rows show the controls: a changed cart asks again, a
   cancel moves ₹0, and a cart over the user's budget is blocked before anyone is asked.
 
+**One live check (2026-12-22, deployed site, not a score).** "Get everything for masala chai for four people under ₹400" with the
+live model (`qwen/qwen3.8-27b`, 4 model calls, no recording): it searched, built a ₹270 cart (tea, milk, sugar, ginger; it left
+out the ₹210 cardamom, which would have broken the ₹399 budget), and checkout asked once (`inferred_cart`) showing those four
+items. Approved, ₹270 moved; the model's closing message matched the ledger and the claims check flagged nothing. One sample:
+it shows the path works with a real model, not how often.
+
 The trade is deliberate: one extra tap on a request where the person never said what to buy, in exchange for never paying
 for a basket nobody saw. A person who wants no interruption can name the items; the approval card's **Edit cart** turns
 the agent's choice into such a request.

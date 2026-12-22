@@ -87,11 +87,16 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
 
 ## P1
 - [x] Evaluation lab: five kinds of evidence apart (computed on the server); plain-language method; ₹240 incident in seven steps
-- [ ] UX and recruiter pass on the deployed site at eight widths
+- [x] UX and recruiter pass on the deployed site at 320/375/390/768/1024/1280/1440/1920: every page, tour end to end (184
+      screenshots, no console or network errors); tour lifecycle at 390 and 1280 (restart, exit, 6 runs, recorded mode).
+      Fixes: phone definition lists, sidebar scroll on short screens, doc links (memo, methodology, architecture)
+- [x] Poll race fixed (a finished run could show "No money moved" for one poll); found as a flaky CI failure
+- [x] One live check of an open request on the deployed site: one approval for the agent's ₹270 cart, words matched the ledger
 - [ ] Keep-awake workflow reviewed against the host's terms
 
 ## P2
 - [x] Research kit: plan, 15-minute script with 7 tasks, note sheet, experiment design, invitation draft (nothing sent, nothing run)
 - [x] Strategy: refund governance for support teams (hypotheses); pilot proposal with phases, metrics and rollback
-- [ ] Public repo review and sync
-- [ ] Resume: ATS-safe name for Anvīti, PDF regenerated and checked
+- [x] Public repo synced (400 tests); the public repo's own workflow left untouched; `local/` git-ignored there too
+- [x] Resume: "Anviti" in plain ASCII (extracts whole), Mandate entry on the verified 59-task results, PDF regenerated: 2 pages,
+      7 working links, text extraction checked; previous PDF backed up
