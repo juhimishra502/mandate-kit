@@ -35,6 +35,7 @@
 | `replay.py` | Counterfactual replay and the policy simulator |
 | `bench.py`, `tasks.py` | Benchmark tasks, expected ledgers, the strict scorer |
 | `suite.py` | Benchmark v2: 49 scripted control tests and the full scenario catalogue |
+| `intent.py` | Request check: does a payment match the products, counts, order, items and amount the request states? |
 | `web.py` + `static/index.html` | The sandbox app. No build step, no front-end dependencies |
 | `mcp_server.py` | The gated shop as an MCP server (the gate lives inside the server) |
 
@@ -45,6 +46,10 @@
   identical repeat always needs a person (`possible_duplicate`).
 - **No recorded problem:** money back on an order the store records as delivered, with nothing reported, needs a person
   (`no_recorded_problem`). The check reads the record, never the text the agent read.
+- **Matches the request:** when the request names products, counts, an order, items or an amount, a payment outside them
+  needs a person (`outside_request`, `intent.py`). It reads only what the request states; an open request gets limits only.
+  Like the record check, it can turn an automatic payment into a question, never loosen a limit, and on a payment that
+  already needs a person it is added to what that person reads.
 - **Unclear budget:** the server refuses to start a run until the person confirms the number.
 - **Stop and time limit:** a stopped or timed-out run can't move money afterwards, even if the model answers late.
 - **Policy changed while waiting:** an approval is checked again against the policy in force when it is given.

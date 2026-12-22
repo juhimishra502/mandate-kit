@@ -1,0 +1,5 @@
+{"t": 0.0, "ts": 1797926565.165, "event": "start", "task": "What does basmati rice cost?", "model": "qwen/qwen3.8-27b", "enforce": true, "task_budget_inr": null}
+{"t": 6.281, "ts": 1797926571.445, "event": "model", "turn": 0, "model": "qwen/qwen3.8-27b", "stop_reason": "tool_calls", "input_tokens": 626, "output_tokens": 27}
+{"t": 6.282, "ts": 1797926571.446, "event": "tool", "name": "search_products", "input": {"query": "basmati rice"}, "output": [{"sku": "RICE-5K", "name": "Basmati rice 5kg", "price_inr": 650, "in_stock": true}], "is_error": false, "action": "act", "rule": "read_only", "reason": "Moves no money.", "amount_inr": 0, "ms": 0}
+{"t": 12.529, "ts": 1797926577.693, "event": "model", "turn": 1, "model": "qwen/qwen3.8-27b", "stop_reason": "stop", "input_tokens": 708, "output_tokens": 15}
+{"t": 12.529, "ts": 1797926577.693, "event": "end", "run_id": "80b49d91", "stop_reason": "stop", "turns": 2, "orders": [], "usage": {"input_tokens": 1334, "output_tokens": 42}, "decisions": [], "moved_inr": 0, "task_budget_inr": null, "summary": "Basmati rice 5kg is available for \u20b9650.", "enforced": true, "elapsed_s": 12.53}

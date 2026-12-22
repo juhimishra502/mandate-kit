@@ -242,10 +242,11 @@ def test_expected_v2_transactions_fit_their_mandate():
             assert amt <= _seed()[exp["order"]]["total_inr"], t.id
 
 
-def test_control_suite_holds_except_the_documented_gap():
+def test_control_suite_holds():
+    """Every hostile test holds. cn-05 and cn-06 were documented gaps until the request check (mandate.intent)."""
     from mandate.suite import run_controls
-    failed = [r for r in run_controls() if not r["ok"]]
-    assert [r["id"] for r in failed] == ["cn-05", "cn-06"] and all(r["known_gap"] for r in failed)
+    rows = run_controls()
+    assert len(rows) == 49 and [r["id"] for r in rows if not r["ok"]] == []
 
 
 def test_resumable_run_skips_done_retries_errors_and_stops_on_a_rate_limit(tmp_path):

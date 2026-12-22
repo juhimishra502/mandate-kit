@@ -13,6 +13,7 @@ import groq
 from groq import Groq
 
 from mandate.contracts import Approver, Mandate
+from mandate.intent import doubts
 from mandate.policy import Gate
 from mandate.store import Store
 
@@ -43,7 +44,7 @@ def run(task: str, client=None, store=None, system: str = SYSTEM, max_turns: int
     existing traffic to measure a mandate before turning it on; never with untrusted agents."""
     client = client or Groq(max_retries=8)  # free tier: short per-minute 429s, SDK backs off
     store = store or Store()
-    doubt = getattr(store, "doubt", lambda *_: None)  # optional: a store's own reason for a person to look first
+    doubt = doubts(task, store)  # the store's record and the request itself: reasons for a person to look first
     gate = Gate(mandate, task_budget_inr, frozen, enforce)  # frozen: a callable, so a freeze lands mid-run
     run_id = uuid.uuid4().hex[:8]
     Path(trace_dir).mkdir(exist_ok=True)

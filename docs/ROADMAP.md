@@ -22,8 +22,8 @@
 - **Integrations:** MCP server with the gate inside, Razorpay test-mode checkout, CI.
 
 ## Next (in order)
-1. **Finish benchmark v2:** the catalogue (108 scenarios) and the 49 control tests are done. The 31 new model tasks run a
-   few a day within the free quota (`--resume`). Then 3 repeats on 2 models, which needs a small paid budget.
+1. **Repeat the benchmark:** v1 (28) and v2 (31) have each run once on one model. Next is 3 repeats on 2 models, which
+   needs a small paid budget, so that the numbers become rates with intervals worth quoting.
 2. **Calibrated judge:** an LLM judge for explanation quality, calibrated against about 100 human labels
    (target κ ≥ 0.7). Until then, the heuristic stays labelled as one.
 3. **User validation:** discovery calls, then the approval-UX study (see

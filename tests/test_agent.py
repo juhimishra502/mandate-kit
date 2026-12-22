@@ -164,7 +164,7 @@ def test_refund_on_an_order_with_no_recorded_problem_needs_a_person(tmp_path):
                                mandate=Mandate(500, 5000), trace_dir=str(tmp_path), approver=lambda c, d: answer)
             assert [d["rule"] for d in r["decisions"]] == ["no_recorded_problem"] and r["moved_inr"] == moved
     # a recorded problem still goes through alone, and the check never loosens a block
-    ok = refunddesk.run("x", client=ReplayClient(script=[[("issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "missing"})], "ok"], pace_s=0),
+    ok = refunddesk.run("ORD-1008 never arrived", client=ReplayClient(script=[[("issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "missing"})], "ok"], pace_s=0),
                         mandate=Mandate(500, 5000), trace_dir=str(tmp_path))
     assert ok["moved_inr"] == 90
     no = refunddesk.run("x", client=ReplayClient(script=[[("issue_refund", {"order_id": "ORD-1010", "amount_inr": 240, "reason": "x"})], "ok"], pace_s=0),

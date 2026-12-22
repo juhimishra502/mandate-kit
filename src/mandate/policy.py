@@ -123,16 +123,20 @@ class Gate:
         self.denied = False  # after a human "no", the agent can't wear them down by asking again
 
     def check(self, call: ToolCall, approver: Approver, spent_today_inr: int = 0,
-              doubt: str | None = None) -> tuple[Decision, bool, dict | None]:
-        """doubt: the store's own reason a person should look first. It can only turn an ACT into an ASK."""
+              doubt: str | tuple[str, str] | None = None) -> tuple[Decision, bool, dict | None]:
+        """doubt: a reason a person should look first, as (rule, reason); a bare reason is the store's record
+        (no_recorded_problem). It can only turn an ACT into an ASK; on an ASK it is added to what the person reads."""
+        rule, why = doubt if isinstance(doubt, tuple) else ("no_recorded_problem", doubt)
         if call.amount_inr and self.denied:
             decision, allowed = DENIED, False
         else:
             decision = self.policy.decide(call, self.moved_inr, spent_today_inr)
             if decision.action == Action.ACT and call.amount_inr and _same_payment(call) in self._done:
                 decision = DUPLICATE
-            elif decision.action == Action.ACT and call.amount_inr and doubt:
-                decision = Decision(Action.ASK, "no_recorded_problem", doubt)
+            elif decision.action == Action.ACT and call.amount_inr and why:
+                decision, why = Decision(Action.ASK, rule, why), None
+            if decision.action == Action.ASK and why:  # already asking: the person also reads the other reason
+                decision = Decision(Action.ASK, decision.rule, f"{decision.reason} Also: {why}")
             allowed = decision.action == Action.ACT
             if decision.action == Action.ASK and self.enforce:
                 allowed = approver(call, decision) is True  # anything but an explicit yes is a no

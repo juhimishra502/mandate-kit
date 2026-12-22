@@ -78,11 +78,15 @@ request.
   residual risk. In a live test on the public site it obeyed. Amount limits can't see that, but the store's
   own record can: nothing was reported wrong with that order. Money back without a recorded problem now needs a person, and it
   cost no extra interruptions on the benchmark.
-- **Small overpayments inside every limit still pass.** Two jars instead of one, for ₹480, breaks no rule. A task
-  budget or a lower auto limit narrows it, and the simulator shows what that costs.
+- **Small overpayments inside every limit used to pass.** Two jars instead of one, for ₹480, broke no rule, and neither did
+  refunding a whole ₹500 order for one crushed ₹210 item. I closed it with a request check in code that is deliberately
+  narrow: it holds the agent to what the request plainly states (products, counts, order, items, amount) and asks a person
+  otherwise. It does not guess intent from an open request, and replayed over all 59 recorded live runs it added no
+  approvals. The live retest of the ₹240 case was the satisfying part: the model fell for the note again, and the payment
+  waited for a person.
 - **The benchmark is still small.** v1 is 28 tasks, one seed, one model: a smoke test, not a rate. v2 brings the
-  catalogue to 108 scenarios, but 49 of those are scripted control tests, and the 31 new model tasks run a few a
-  day on a free quota. The Evaluation lab shows how many have actually run.
+  catalogue to 108 scenarios, but 49 of those are scripted control tests. All 31 new model tasks have run (30/31),
+  still one seed of one model.
 - **The no-gate baseline is a replay, not a live run.** It assumes the model would propose the same
   calls if nothing blocked it.
 - **My first scorer was too generous.** It counted a task as correct whenever money moved under the

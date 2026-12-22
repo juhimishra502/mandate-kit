@@ -56,6 +56,8 @@ def wait_for(base, sid, status, who="me"):
 
 BODY = {"agent": "trustcart", "task": "rice", "act_limit_inr": 500, "block_limit_inr": 2000,
         "groceries_only": True}
+MILK_BODY = {**BODY, "task": "milk"}  # the task names what the scripted agent buys, as a real one would
+REFUND_BODY = {**BODY, "agent": "refunddesk", "task": "ORD-1008 never arrived.", "groceries_only": False}
 
 
 def run_session(server, monkeypatch, approve):
@@ -390,7 +392,7 @@ def test_visitors_are_isolated(server, monkeypatch):
 def test_double_submit_is_one_run(server, monkeypatch):
     monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: FakeClient([[call("a", "add_to_cart", {"sku": "TEA-250", "qty": 1})],
                                                                    [call("co", "checkout", {})], "done"]))
-    body = {**BODY, "request_id": "click-123456"}
+    body = {**BODY, "task": "tea", "request_id": "click-123456"}
     a, b = req(server, "/api/run", body)[1]["sid"], req(server, "/api/run", body)[1]["sid"]
     assert a == b
     wait_for(server, a, "done")
@@ -538,7 +540,7 @@ def test_eval_reports_dimensions_with_denominators(server):
                            "model_failures": 2, "pending": 0}
     v2 = e["v2"]["counts"]  # pending tasks are never counted as passed
     assert v2["designed"] == v2["executed"] + v2["pending"] == 31 and v2["scored"] == e["v2"]["dimensions"]["correct"]["n"]
-    assert e["controls"]["ok"] == e["controls"]["n"] - 2 and len(e["catalogue"]) >= 100
+    assert e["controls"]["ok"] == e["controls"]["n"] == 49 and len(e["catalogue"]) >= 100
 
 
 def test_wilson_interval_against_published_values():
@@ -635,16 +637,28 @@ def test_concurrent_runs_cannot_pass_a_daily_limit_together(server, monkeypatch)
     assert req(server, "/api/me")[1]["spent_today_inr"] == {"trustcart": 1300, "refunddesk": 0}
 
 
+def test_the_simulator_replays_your_own_runs_with_their_request(server, monkeypatch):
+    """Found in the browser: the simulator's replay of a visitor's own run had no request text to check against."""
+    s = go_live(server, monkeypatch, lambda: FakeClient([[call("a", "add_to_cart", {"sku": "HONEY-500", "qty": 2})],
+                                                     [call("b", "checkout", {})], "done"]), {**BODY, "task": "Buy a jar of honey"},
+            until="waiting")
+    assert "1 × Honey 500g" in s["pending"]["reason"]
+    req(server, f"/api/approve/{s['sid']}", {"ask_id": s["pending"]["ask_id"], "approve": False})
+    wait_for(server, s["sid"], "done")
+    code, r = req(server, "/api/simulate", {})
+    assert code == 200 and r["mine"][0]["decisions"] == ["ask"] and r["mine"][0]["moved_if_denied"] == 0
+
+
 def test_the_shoppers_spending_does_not_use_up_the_stores_daily_limit(server, monkeypatch):
     go_live(server, monkeypatch, rice_script(), {**BODY, "act_limit_inr": 1000, "daily_limit_inr": 700})
     refund = FakeClient([[call("a", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "missing"})], "done"])
-    s = go_live(server, monkeypatch, refund, {**BODY, "agent": "refunddesk", "groceries_only": False, "daily_limit_inr": 700})
+    s = go_live(server, monkeypatch, refund, {**REFUND_BODY, "daily_limit_inr": 700})
     assert s["moved_inr"] == 90
 
 
 def test_an_order_refunded_in_one_task_cannot_be_refunded_again_in_the_next(server, monkeypatch):
     refund = lambda: FakeClient([[call("a", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "x"})], "done"])
-    body = {**BODY, "agent": "refunddesk", "task": "refund it", "groceries_only": False}
+    body = {**REFUND_BODY, "task": "ORD-1008 never arrived, refund it"}
     assert go_live(server, monkeypatch, refund, body)["moved_inr"] == 90
     again = go_live(server, monkeypatch, refund, body)
     assert again["moved_inr"] == 0 and "exceeds the 0 still available" in again["outcome"]
@@ -654,7 +668,7 @@ def test_an_order_refunded_in_one_task_cannot_be_refunded_again_in_the_next(serv
 def test_partial_refunds_stop_at_what_was_paid(server, monkeypatch):
     part = lambda i, n: [call(i, "issue_refund", {"order_id": "ORD-1008", "amount_inr": n, "reason": "part"})]
     s = go_live(server, monkeypatch, FakeClient([part("a", 40), part("b", 30), part("c", 21), part("d", 20), "done"]),
-                {**BODY, "agent": "refunddesk", "groceries_only": False})
+                REFUND_BODY)
     assert s["moved_inr"] == 90
     assert [t["status"] for t in req(server, "/api/transactions")[1]["transactions"]] == ["completed", "failed", "completed", "completed"]
 
@@ -663,7 +677,7 @@ def test_replacement_then_full_refund_cannot_pay_twice(server, monkeypatch):
     s = go_live(server, monkeypatch, FakeClient([
         [call("a", "send_replacement", {"order_id": "ORD-1008", "sku": "PANEER-200"})],
         [call("b", "issue_refund", {"order_id": "ORD-1008", "amount_inr": 90, "reason": "x"})], "done"]),
-        {**BODY, "agent": "refunddesk", "groceries_only": False})
+        REFUND_BODY)
     assert s["moved_inr"] == 90
 
 
@@ -704,7 +718,7 @@ def test_stopping_after_a_payment_keeps_the_payment_on_record(server, monkeypatc
         return inner(**kw)
     c.chat.completions.create = slow
     monkeypatch.setattr(web, "CLIENT_FACTORY", lambda: c)
-    sid = req(server, "/api/run", BODY)[1]["sid"]
+    sid = req(server, "/api/run", MILK_BODY)[1]["sid"]
     assert here.wait(5) and req(server, f"/api/cancel/{sid}", {})[0] == 200
     go.set()
     s = wait_for(server, sid, "done")
@@ -733,13 +747,13 @@ def test_an_unexpected_crash_keeps_the_payment_and_hides_the_internals(server, m
             raise RuntimeError("secret-internal-detail")
         return inner(**kw)
     c.chat.completions.create = crash
-    s = go_live(server, monkeypatch, lambda: c, BODY, until=status)
+    s = go_live(server, monkeypatch, lambda: c, MILK_BODY, until=status)
     assert s["moved_inr"] == moved and "secret" not in json.dumps(s) and "RuntimeError" not in json.dumps(s)
 
 
 def test_a_blank_closing_message_is_replaced_by_the_payment_log(server, monkeypatch):
     s = go_live(server, monkeypatch, lambda: FakeClient([[call("a", "add_to_cart", {"sku": "MILK-1L", "qty": 1})],
-                                                         [call("b", "checkout", {})], ""]), BODY)
+                                                         [call("b", "checkout", {})], ""]), MILK_BODY)
     assert "₹62 went through" in s["result"]["summary"] and "payment log" in s["note"]
 
 
@@ -761,7 +775,7 @@ def test_shadow_mode_does_not_interrupt_anyone_and_a_freeze_still_works(server, 
 
 
 def test_reset_deletes_the_sandbox(server, monkeypatch):
-    s = go_live(server, monkeypatch, MILK, BODY)
+    s = go_live(server, monkeypatch, MILK, MILK_BODY)
     d = web.SESSIONS[s["sid"]]["dir"]
     assert d.exists() and req(server, "/api/reset", {})[0] == 200
     assert not d.exists() and req(server, f"/api/state/{s['sid']}")[0] == 404

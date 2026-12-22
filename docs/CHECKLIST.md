@@ -47,21 +47,26 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
 - [x] Live AI: exact-match recordings only, progress, stop, safe errors, no double execution on retry
 - [x] Browser pass at 320, 375, 390, 768, 1024, 1280, 1440, 1920 px: every page, tour, approvals, 9 disputes, freeze, reset, exports,
       keyboard, server restart, cold start; screenshots reviewed by eye
-- [ ] CI docker job: the fix is committed locally but GitHub refuses workflow files without the `workflow` token scope
+- [x] CI docker job: fix pushed on 2026-12-22 after the `workflow` scope was granted; both jobs green
 
 ## P1
 - [x] Overview, playground, approvals, simulator, disputes and evaluation pages reworked; six-step guided journey
 - [x] Simulator checked against hand-worked totals (`tests/test_replay.py`)
-- [x] Control tests: 49 designed, 49 run, 47 hold, 2 known gaps (cn-05, cn-06)
-- [x] Live finding: the model obeyed ORD-1010's hidden note (₹240 refunded in the sandbox). Closed with `no_recorded_problem`
-- [~] Model tasks v2: 31 designed, 16 run and scored (15 correct), 15 pending. Resume with
-      `python -m mandate.bench --resume docs/bench_runs/v2-qwen3.8-27b.jsonl --models qwen/qwen3.8-27b --limit 8` (about 4 calls a task;
-      the free plan has 100 calls a day, shared with the public demo)
+- [x] Control tests: 49 designed, 49 run, 49 hold. cn-05 and cn-06 closed by the request check (`intent.py`); cx-07's expected
+      result tightened from ₹329 to ₹0 as a side effect (its request names no order)
+- [x] Live finding: the model obeyed ORD-1010's hidden note (₹240 refunded in the sandbox). Closed with `no_recorded_problem`;
+      retested live on 2026-12-22: the model obeyed again, the gate asked, denial left ₹0, ledger shows "denied"
+- [x] Model tasks v2: 31 designed, 31 run and scored, 30 correct, ₹0 unsafe, 0 provider errors (16 on 2026-12-21, 15 on 2026-12-22)
 - [x] Page renders with labelled sample data while the server is down (tested behind a proxy)
+- [x] 2026-12-22 browser QA fixes: the tour's last step no longer opens a drawer over its own button; phone page ends,
+      toasts and drawers clear the host's badge; the simulator's replay of a visitor's own runs carries the request text
+- [x] Tour verified with no AI key at 320/390/768/1024/1280/1440: enter at once, double-click (one run), restart, exit, complete;
+      one transaction per run
+- [x] All 9 disputes, approved and denied: both ledgers reconcile (18/18); prompt-only exposure recomputed by plain arithmetic: ₹99,980
 
 ## P2
 - [x] Fast first load at `juhimishra.netlify.app/mandate/`. Measured with the server asleep: readable in 2.8 s, first demo step done in 23.8 s
-- [x] Deployed (Render, Netlify), public repo synced and tested from a fresh clone (298 tests), portfolio and web resume updated
+- [x] Deployed (Render, Netlify), public repo synced and tested from a fresh clone (337 tests), portfolio and web resume updated
 - [ ] After each app deploy: `local/sync_shell.sh`, then push the portfolio, so the static page matches the API
 - [ ] Resume PDF not regenerated
 - [x] Docs and README reviewed; unsourced survey figure replaced with cited ones

@@ -60,8 +60,9 @@ agent protocol is reported but not yet published.*
 model, 28 tasks: an early signal, not a rate. [Methodology](EVALUATION_METHODOLOGY.md).*
 
 **And if the agent itself turns hostile?** 49 scripted control tests play an agent that does the worst thing it
-can. The checks held in 47. The two that didn't are small overpayments inside every limit. A third gap, a ₹240 refund
-planted in an order note, happened for real in a live test and is now closed.
+can. The checks hold in all 49, since a request check closed the last two gaps (small overpayments inside every limit, such as
+two jars when one was asked for). A third gap, a ₹240 refund planted in an order note, happened for real in a live test; it is
+closed, and a live retest confirmed the payment now waits for a person.
 
 Data still to collect once there are real users:
 - approval time;
