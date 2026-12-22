@@ -3,3 +3,5 @@ __pycache__/
 traces/
 .env
 public/
+# private research notes (docs/FEEDBACK_TEMPLATE.md)
+local/

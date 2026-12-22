@@ -70,3 +70,28 @@ Rollback: `git revert` on `main`, or redeploy the previous commit in Render.
 - [ ] After each app deploy: `local/sync_shell.sh`, then push the portfolio, so the static page matches the API
 - [ ] Resume PDF not regenerated
 - [x] Docs and README reviewed; unsourced survey figure replaced with cited ones
+
+# Refinement pass (started 2026-12-22)
+
+## P0
+- [x] Open requests: the agent may search and build a cart; a person approves that exact cart once before checkout
+      (`inferred_cart`). Questions, greetings and "don't check out" block checkout. Named purchases unchanged. Tests first
+      (`tests/test_intent.py`, `tests/test_web.py`), then code
+- [x] Approval card for a chosen cart: items, prices, total, budget, budget left; Approve once / Edit cart / Cancel
+- [x] Outcome from the ledger (items, order ids); model words labelled; contradictions flagged (`claims.py`). Flags tc-18 only
+      on the 59 recorded runs. tc-18 stays a benchmark miss
+- [x] Replay of 59 recorded runs: unchanged (56/59, ₹0 unsafe, 0 added approvals). Hostile tests 49/49
+- [x] Integrity: blocks can't be approved, a freeze keeps its reason, shadow logs without enforcing, a repeat of an approved
+      cart asks again, an unavailable item leaves a smaller matching basket (`tests/test_policy.py`, `tests/test_intent.py`)
+- [x] The brief's 19 ambiguous-request cases measured through the real gate (docs/EVALUATION_METHODOLOGY.md)
+
+## P1
+- [x] Evaluation lab: five kinds of evidence apart (computed on the server); plain-language method; ₹240 incident in seven steps
+- [ ] UX and recruiter pass on the deployed site at eight widths
+- [ ] Keep-awake workflow reviewed against the host's terms
+
+## P2
+- [x] Research kit: plan, 15-minute script with 7 tasks, note sheet, experiment design, invitation draft (nothing sent, nothing run)
+- [x] Strategy: refund governance for support teams (hypotheses); pilot proposal with phases, metrics and rollback
+- [ ] Public repo review and sync
+- [ ] Resume: ATS-safe name for Anvīti, PDF regenerated and checked

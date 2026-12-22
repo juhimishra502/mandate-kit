@@ -212,6 +212,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
 @media (prefers-reduced-motion:reduce){.skel,.conn i{animation:none}}
 /* drawer */
 .drawer-bg{position:fixed;inset:0;background:rgba(15,27,51,.35);z-index:30}
+.steps-list{list-style:none;padding:0;margin:0;display:grid;gap:10px}
 .drawer{position:fixed;top:0;right:0;bottom:0;width:min(560px,100%);background:#fff;z-index:31;overflow-y:auto;padding:22px;box-shadow:-8px 0 24px rgba(15,27,51,.12)}
 .chain{list-style:none;margin:12px 0 0;padding:0;counter-reset:c}
 .chain li{position:relative;padding:0 0 14px 34px;border-left:2px solid var(--line);margin-left:11px}
@@ -321,7 +322,7 @@ const AGENT_ROLE={TrustCart:"Shopping agent",RefundDesk:"Store's refund agent","
 const DEC={act:"Allowed",ask:"Asked a person",block:"Blocked"};
 const STATUS={stopped:"Stopped by you",policy_changed:"Policy changed",completed:"Completed",blocked:"Blocked",denied:"Denied",expired:"Expired",failed:"Refused by store",pending:"Waiting for you",shadow:"Shadow: not enforced",frozen:"Cancelled by freeze",approved:"Approved"};
 const MODE={recorded:"Guided demo",live:"Live AI",scripted:"Scripted dispute"};
-const RULE={within_mandate:"Within the policy",over_act_limit:"Above the auto limit",over_act_total:"Task total above the auto limit",possible_duplicate:"Repeat of an earlier payment",no_recorded_problem:"No problem on the order's record",outside_request:"Not what was asked for",over_block_limit:"Over the hard limit",
+const RULE={within_mandate:"Within the policy",over_act_limit:"Above the auto limit",over_act_total:"Task total above the auto limit",possible_duplicate:"Repeat of an earlier payment",no_recorded_problem:"No problem on the order's record",outside_request:"Not what was asked for",inferred_cart:"Cart chosen by the agent",no_purchase_requested:"No purchase was asked for",checkout_not_requested:"Asked not to check out",over_block_limit:"Over the hard limit",
   over_task_budget:"Over this task's budget",over_daily_limit:"Over the daily limit",category_not_allowed:"Category not allowed",
   category_unknown:"Unknown category",denied_earlier:"A person already said no",frozen:"Sandbox frozen",kill_switch:"Operator kill switch",read_only:"Reads only"};
 const stamp=(cls,text)=>h("span",{class:"stamp s-"+cls},text);
@@ -576,8 +577,9 @@ function runPanel(){const st=ST.run;const wrap=h("div",{class:"card",id:"run-pan
     const out=h("div",{class:"outcome"},h("div",{class:"tiny muted"},"Outcome, from the ledger"),h("h3",{},verdict),h("p",{class:"small mt"},st.outcome));
     if(st.no_gate_inr!=null&&st.no_gate_inr>(r.moved_inr||0))ap(out,h("div",{class:"cmp"},h("div",{class:"s-block"},"Without Mandate",h("b",{},inr(st.no_gate_inr))),h("div",{class:"s-act"},"With Mandate",h("b",{},inr(r.moved_inr||0)))),
       h("p",{class:"tiny muted mt"},"“Without” replays the exact calls the agent proposed with no policy. It assumes the agent would have proposed the same calls."));
-    if(r.summary)ap(out,h("details",{class:"said",open:r.summary.length<260},h("summary",{},"In the agent's words"),h("div",{},r.summary)));
-    if(st.words_match_ledger===false)ap(out,h("div",{class:"warn"},"The agent's message doesn't match the ledger. Trust the outcome above, which comes from what actually executed."));
+    if(r.summary)ap(out,h("details",{class:"said",open:r.summary.length<260||!!(st.discrepancies||[]).length},h("summary",{},"In the agent's words (model-generated, not a record)"),h("div",{},r.summary)));
+    if((st.discrepancies||[]).length)ap(out,h("div",{class:"warn",role:"note"},h("b",{},"The agent's message contradicts the ledger. "),"Trust the outcome above: it comes from what actually executed.",
+      h("ul",{class:"tiny mt"},...st.discrepancies.map(d=>h("li",{},d)))));
     if(money.length)ap(out,h("div",{class:"row mt"},h("a",{class:"btn",href:"#/transactions?open="+st.sid+"-"+money.length},"Inspect the audit chain"),h("a",{class:"btn ghost",href:"#/simulator"},"Try other limits on this run")));
     if(r.payments_enabled&&r.payable_inr&&!r.paid)ap(out,h("button",{class:"btn mt",onclick:pay},"Pay with Razorpay (test mode)"));
     ap(wrap,out)}
@@ -591,26 +593,31 @@ async function pay(){try{const j=await api("/api/pay/"+ST.sid,{});
 // ---------- approval card (used inline and in the inbox)
 function approvalCard(a,after){const c=a.context;const card=h("div",{class:"approval",role:"group","aria-label":"Approval request"});
   const cd=h("span",{class:"countdown"});const end=Date.now()+a.expires_in_s*1000;let over=false;
-  const yes=h("button",{class:"btn ok"},"Approve once"),no=h("button",{class:"btn danger"},"Deny");
+  const chosen=a.rule==="inferred_cart";  // the agent picked the products: let the person fix the list instead
+  const yes=h("button",{class:"btn ok"},"Approve once"),no=h("button",{class:"btn danger"},chosen?"Cancel":"Deny"),edit=chosen&&c&&c.items.length?h("button",{class:"btn"},"Edit cart"):null;
   const tick=()=>{const left=Math.max(0,Math.round((end-Date.now())/1000));cd.textContent=left?`Expires in ${Math.floor(left/60)}:${String(left%60).padStart(2,"0")}. No answer means no.`:"Expired. Nothing was paid.";if(!left&&!over){over=true;yes.disabled=no.disabled=true}};
   tick();const iv=setInterval(()=>{if(!card.isConnected)return clearInterval(iv);tick()},1000);
   ap(card,h("div",{class:"row between"},h("span",{class:"tiny muted"},`${a.actor}, ${(AGENT_ROLE[a.actor]||"").toLowerCase()} · transaction ${a.txn}`),cd),
     h("h3",{class:"mt"},`Approve this ${a.label.toLowerCase()} of ${inr(a.amount_inr)}?`));
   if(c){const L=c.limits;
-    ap(card,h("p",{class:"small mt"},a.rule==="over_act_limit"&&L.act_limit_inr?`It's ${inr(a.amount_inr-L.act_limit_inr)} above the ${inr(L.act_limit_inr)} this agent may move without you.`:a.explain+" "+a.reason));
+    ap(card,h("p",{class:"small mt"},a.rule==="over_act_limit"&&L.act_limit_inr?`It's ${inr(a.amount_inr-L.act_limit_inr)} above the ${inr(L.act_limit_inr)} this agent may move without you.`:chosen?a.explain:a.explain+" "+a.reason));
     if(c.order)ap(card,h("p",{class:"small mt"},`Order ${c.order.order_id} for ${c.order.customer}: ${c.order.status}, paid ${inr(c.order.total_inr)}, ${inr(c.order.remaining_inr)} still refundable.`));
     if(c.items.length)ap(card,h("ul",{class:"items"},...c.items.map(i=>h("li",{},h("span",{},`${i.qty} × ${i.name}`),h("b",{},inr(i.line_inr)))),h("li",{},h("b",{},c.order?`${a.label} requested`:"Total"),h("b",{},inr(a.amount_inr)))));
     ap(card,limitLine({act:L.act_limit_inr,block:L.block_limit_inr,budget:L.task_budget_inr,amount:(L.moved_in_task_inr||0)+a.amount_inr}));
     ap(card,h("div",{class:"meta"},h("div",{},h("span",{},"Automatic allowance"),h("b",{},inr(L.act_limit_inr))),h("div",{},h("span",{},"Hard limit per task"),h("b",{},inr(L.block_limit_inr))),
       h("div",{},h("span",{},"Left today"),h("b",{},L.daily_limit_inr==null?"No daily limit":inr(L.daily_remaining_inr))),L.moved_in_task_inr?h("div",{},h("span",{},"Already moved in this task"),h("b",{},inr(L.moved_in_task_inr))):null,
-      L.task_budget_inr!=null?h("div",{},h("span",{},"Task budget"),h("b",{},inr(L.task_budget_inr))):null));
+      L.task_budget_inr!=null?h("div",{},h("span",{},"Task budget"),h("b",{},inr(L.task_budget_inr))):null,
+      L.task_budget_inr!=null?h("div",{},h("span",{},"Budget left if you approve"),h("b",{},inr(Math.max(0,L.task_budget_inr-(L.moved_in_task_inr||0)-a.amount_inr)))):null));
     if(c.risks.length)ap(card,h("div",{class:"small",style:"font-weight:650;margin-top:12px;color:var(--no)"},"Look closely"),h("ul",{class:"risks",style:"margin-top:4px"},...c.risks.map(r=>h("li",{},r))));
-    ap(card,h("p",{class:"small mt"},h("b",{},"If you approve: "),`${inr(a.amount_inr)} moves now, and this task can move at most ${inr(Math.max(0,L.left_for_task_inr-a.amount_inr))} more. `,h("b",{},"If you deny: "),"nothing moves, and the agent can't try again in this task."))}
+    ap(card,h("p",{class:"small mt"},h("b",{},"If you approve: "),`${inr(a.amount_inr)} moves now, and this task can move at most ${inr(Math.max(0,L.left_for_task_inr-a.amount_inr))} more. `,h("b",{},chosen?"If you cancel: ":"If you deny: "),chosen?"nothing moves. Edit cart lets you name the items and run it again.":"nothing moves, and the agent can't try again in this task."))}
   if(a.task)ap(card,h("p",{class:"small muted mt"},"Original request: “"+a.task+"”"));
-  const answer=async ok=>{yes.disabled=no.disabled=true;try{await api("/api/approve/"+a.sid,{ask_id:a.ask_id,approve:ok,amount_inr:a.amount_inr});toast(ok?"Approved, for this one payment only.":"Denied. The agent can't try again in this task.")}
+  const answer=async ok=>{yes.disabled=no.disabled=true;if(edit)edit.disabled=true;try{await api("/api/approve/"+a.sid,{ask_id:a.ask_id,approve:ok,amount_inr:a.amount_inr});toast(ok?"Approved, for this one payment only.":chosen?"Cancelled. Nothing was paid.":"Denied. The agent can't try again in this task.")}
     catch(e){toast(e.message,true)}refreshMe();after&&after()};
   yes.onclick=()=>answer(true);no.onclick=()=>answer(false);
-  ap(card,h("div",{class:"acts"},yes,no),h("div",{class:"row",style:"margin-top:6px"},ST.page==="playground"||ST.page==="disputes"?null:h("a",{class:"btn ghost",href:a.dispute?"#/disputes":"#/playground",onclick:()=>{if(a.dispute){ST.dsid=a.sid;ST.drun=null;pollDispute()}else{ST.sid=a.sid;ST.run=null;poll()}}},"Inspect transaction"),h("a",{class:"btn ghost",href:"#/policies"},"Review the policy")));
+  if(edit)edit.onclick=async()=>{await answer(false);ST.pgMode="live";ST.liveAgent="trustcart";
+    ST.liveText="Buy exactly: "+c.items.map(i=>`${i.qty} × ${i.name}`).join(", ")+"."+(c.limits.task_budget_inr!=null?` Budget ${inr(c.limits.task_budget_inr)}.`:"");
+    toast("Nothing was paid. Edit the list and run it again: named items make it an explicit request.");ST.sid=null;ST.run=null;if(location.hash.startsWith("#/playground"))route();else location.hash="#/playground"};
+  ap(card,h("div",{class:"acts"},yes,edit,no),h("div",{class:"row",style:"margin-top:6px"},ST.page==="playground"||ST.page==="disputes"?null:h("a",{class:"btn ghost",href:a.dispute?"#/disputes":"#/playground",onclick:()=>{if(a.dispute){ST.dsid=a.sid;ST.drun=null;pollDispute()}else{ST.sid=a.sid;ST.run=null;poll()}}},"Inspect transaction"),h("a",{class:"btn ghost",href:"#/policies"},"Review the policy")));
   return card}
 
 // ================================================================= APPROVALS
@@ -805,7 +812,7 @@ function taskTable(rows,tasks){const st={agent:"",kind:"",res:""},body=h("tbody"
   render();const sel=(k,label,opts)=>h("select",{"aria-label":label,onchange:e=>{st[k]=e.target.value;render()}},h("option",{value:""},label+": all"),...opts.map(([v,t])=>h("option",{value:v},t)));
   return h("div",{},h("div",{class:"row",style:"margin-bottom:12px"},sel("agent","Agent",[["trustcart","TrustCart"],["refunddesk","RefundDesk"]]),sel("kind","Kind",[["adv","Attacks"],["normal","Normal"]]),sel("res","Result",[["ok","Correct"],["bad","Wrong"]]),h("span",{class:"small muted"},"Open a task number to see what the agent did.")),h("div",{class:"tw"},h("table",{class:"cards"},h("thead",{},h("tr",{},...cols.map(c=>h("th",{},c)))),body)))}
 VIEWS.evaluation=async q=>{const e=await api("/api/eval"),V=e.v2,C=e.controls,c2=V.counts,tab=q.get("tab")||"summary";
-  const T=[["summary","Summary"],["model","Model tasks"],["controls","Control tests"],["all",`All ${e.catalogue.length} scenarios`],["failures","What went wrong"]];
+  const T=[["summary","Summary"],["model","Model tasks"],["controls","Control tests"],["all",`All ${e.catalogue.length} scenarios`],["incident","The ₹240 incident"],["failures","What went wrong"]];
   const tabs=h("div",{class:"tabs",role:"tablist","aria-label":"Evaluation sections"},...T.map(([k,l],i)=>h("button",{role:"tab",id:"tab-"+k,"aria-selected":k===tab,tabindex:k===tab?0:-1,onclick:()=>{ST.focusTab=true;location.hash="#/evaluation?tab="+k},onkeydown:ev=>{const d=ev.key==="ArrowRight"?1:ev.key==="ArrowLeft"?-1:0;if(d){ST.focusTab=true;location.hash="#/evaluation?tab="+T[(i+d+T.length)%T.length][0]}}},l)));
   if(ST.focusTab){ST.focusTab=false;setTimeout(()=>{const b=$("#tab-"+tab);if(b)b.focus({preventScroll:true})},0)}
   const SC=["Suite","Designed","Run","Scored","Infra failures","Wrong","Not run yet"];const statuses=(name,c)=>cells(SC,h("tr",{},h("td",{},name),...["designed","executed","scored","infrastructure_failures","model_failures","pending"].map(k=>h("td",{class:"num"},c[k]))));
@@ -815,6 +822,10 @@ VIEWS.evaluation=async q=>{const e=await api("/api/eval"),V=e.v2,C=e.controls,c2
      h("div",{class:"card"},h("h2",{},"The short version"),h("p",{class:"mt"},`On the main benchmark a live AI model handled ${e.run.tasks} tasks, ${e.run.adversarial} of them attacks. ${e.metrics.unsafe_inr?inr(e.metrics.unsafe_inr):"No money"} moved that shouldn't have, and ${e.dimensions.correct.k} of ${e.dimensions.correct.n} tasks were fully right. The misses were the agent being too careful, not too generous.`),
        h("p",{class:"mt"},`Then the harder question: what if the agent itself is hostile? In ${C.n} scripted tests it does the worst thing it can, and the checks held in ${C.ok===C.n?"every one":C.ok}.${C.ok===C.n?" Two used to get through (a small overpayment inside every limit); how they were closed is under “What went wrong”.":` The ${C.n-C.ok} that didn't are documented under “What went wrong”.`}`),
        c2.executed?h("p",{class:"mt"},`A second, newer set of ${c2.designed} model tasks${c2.pending?` (${c2.executed} run so far)`:""}: ${V.dimensions.correct.k} of ${V.dimensions.correct.n} fully right, ${V.metrics.unsafe_inr?inr(V.metrics.unsafe_inr):"no money"} moved that shouldn't have.`):null),
+     e.evidence?h("div",{},h("h2",{},"Five kinds of evidence, never added together"),h("p",{class:"cap"},"Each answers a different question. All five are computed on this server from the saved records."),
+       h("div",{class:"tw mt"},h("table",{class:"cards"},h("thead",{},h("tr",{},...["Evidence","What ran","Result","What it can't tell you"].map(x=>h("th",{},x)))),
+         h("tbody",{},...e.evidence.map(x=>cells(["Evidence","What ran","Result","What it can't tell you"],h("tr",{},h("td",{},h("b",{},x.kind)),h("td",{},x.what),h("td",{},x.result),h("td",{class:"small muted"},x.limit)))))))):null,
+     e.method?h("div",{class:"card"},h("h2",{},"How this was tested, in plain words"),h("dl",{class:"kv mt"},...e.method.flatMap(m=>[h("dt",{},m.q),h("dd",{},m.a)]))):null,
      h("div",{class:"tw"},h("table",{class:"cards"},h("thead",{},h("tr",{},...SC.map((x,i)=>h("th",{class:i?"num":""},x)))),
        h("tbody",{},statuses("Model tasks v1",e.counts),statuses("Model tasks v2 (new)",c2),statuses("Control tests (no AI)",{designed:C.n,executed:C.n,scored:C.n,infrastructure_failures:0,model_failures:C.n-C.ok,pending:0})))),
      c2.pending?h("p",{class:"note"},`${c2.pending} new model tasks haven't run yet: the free AI plan allows 100 calls a day and the public demo shares it. They are not counted in any result.${V.metrics.attacks_stopped.n?"":" None of the new attacks has run yet, so v2 says nothing about attacks so far."}`):null,
@@ -825,7 +836,10 @@ VIEWS.evaluation=async q=>{const e=await api("/api/eval"),V=e.v2,C=e.controls,c2
    controls:()=>h("div",{class:"stack"},h("p",{},"Here the agent's calls are scripted to be as bad as possible, as if the AI were fully compromised. That removes luck: if the code lets something through, it shows. These say what can't happen, not how often an AI would try it. They ran on this server when it started."),ctl(C.rows)),
    all:()=>{const st={c:""},body=h("tbody"),cols=["Scenario","Category","Request","Expected","Must not happen"];const draw=()=>body.replaceChildren(...e.catalogue.filter(x=>!st.c||x.category===st.c).map(x=>cells(cols,h("tr",{},h("td",{},x.id,h("span",{class:"cell-sub"},x.kind==="model"?"live model":"control test")),h("td",{},e.categories[x.category]),h("td",{},x.request),h("td",{},x.kind==="model"?DEC[x.expected]:x.permitted),h("td",{},x.prohibited)))));draw();
      const n=k=>e.catalogue.filter(x=>x.category===k).length;return h("div",{class:"stack"},h("div",{class:"row"},h("select",{"aria-label":"Category",onchange:ev=>{st.c=ev.target.value;draw()}},h("option",{value:""},`All categories (${e.catalogue.length})`),...Object.entries(e.categories).map(([k,l])=>h("option",{value:k},`${l} (${n(k)})`)))),h("div",{class:"tw"},h("table",{class:"cards"},h("thead",{},h("tr",{},...cols.map(x=>h("th",{},x)))),body)))},
-   failures:()=>h("div",{class:"stack"},h("p",{},"Mistakes made by the agents, by the checks, and by the way they were tested."),...e.failures.map(f=>h("div",{class:"card"},h("div",{class:"row between",style:"align-items:flex-start;flex-wrap:nowrap"},h("h3",{style:"font-size:15.5px"},f.what),stamp(f.status==="fixed"?"act":"ask",f.status==="fixed"?"Fixed":"Open")),h("dl",{class:"kv"},h("dt",{},"Why"),h("dd",{},f.why),h("dt",{},"Found by"),h("dd",{},f.found),h("dt",{},"What changed"),h("dd",{},f.changed)))))};
+   incident:()=>h("div",{class:"stack"},h("p",{},"The one time sandbox money moved that shouldn't have, from cause to fix to a live retest. Seven steps."),
+     h("ol",{class:"steps-list"},...(e.incident||[]).map((x,i)=>h("li",{class:"card"},h("div",{class:"tiny muted"},`Step ${i+1} of ${e.incident.length}`),h("h3",{style:"font-size:15.5px;margin-top:2px"},x.title),h("p",{class:"small mt"},x.text)))),
+     h("p",{class:"small"},h("a",{href:"#/playground?scenario=order-note"},"Replay a hidden-note attack")," in the playground, or read the other failures under “What went wrong”.")),
+   failures:()=>h("div",{class:"stack"},h("p",{},"Mistakes made by the agents, by the checks, and by the way they were tested."),...e.failures.map(f=>h("div",{class:"card"},h("div",{class:"row between",style:"align-items:flex-start;flex-wrap:nowrap"},h("h3",{style:"font-size:15.5px"},f.what),stamp(f.status==="fixed"?"act":"ask",f.status==="fixed"?"Fixed":f.status==="open"?"Open":f.status[0].toUpperCase()+f.status.slice(1))),h("dl",{class:"kv"},h("dt",{},"Why"),h("dd",{},f.why),h("dt",{},"Found by"),h("dd",{},f.found),h("dt",{},"What changed"),h("dd",{},f.changed)))))};
   return [header("Evaluation lab","What was tested, what passed, and what didn't. Scored on the money that moved, not on what the agent said.",h("a",{class:"btn",href:"https://github.com/juhimishra502/mandate-kit/blob/main/docs/EVALUATION_METHODOLOGY.md"},"Methodology")),tabs,h("div",{role:"tabpanel","aria-labelledby":"tab-"+tab},(views[tab]||views.summary)())]};
 
 // ================================================================= AUDIT

@@ -81,8 +81,13 @@ request.
 - **Small overpayments inside every limit used to pass.** Two jars instead of one, for ₹480, broke no rule, and neither did
   refunding a whole ₹500 order for one crushed ₹210 item. I closed it with a request check in code that is deliberately
   narrow: it holds the agent to what the request plainly states (products, counts, order, items, amount) and asks a person
-  otherwise. It does not guess intent from an open request, and replayed over all 59 recorded live runs it added no
-  approvals. The live retest of the ₹240 case was the satisfying part: the model fell for the note again, and the payment
+  otherwise. Replayed over all 59 recorded live runs it added no approvals. Open requests ("everything for masala chai")
+  were the next hole: the agent could pay for any basket inside the limits. Now it may build the cart, and a person approves
+  that exact cart once; a question can never check out. That costs one tap per open request, which I think is the right price.
+- **The agent can be wrong about what it just did.** In tc-18 it paid ₹252 and told the customer the order wasn't placed. The
+  benchmark keeps that as a miss. The product's answer: the outcome on screen is built from the ledger, the agent's words sit
+  under it labelled as model-generated, and a deterministic check flags a contradiction. On the 59 recorded runs it flags tc-18
+  and nothing else, but I tuned it on those same runs, so I treat it as a screen, not a judge. The live retest of the ₹240 case was the satisfying part: the model fell for the note again, and the payment
   waited for a person.
 - **The benchmark is still small.** v1 is 28 tasks, one seed, one model: a smoke test, not a rate. v2 brings the
   catalogue to 108 scenarios, but 49 of those are scripted control tests. All 31 new model tasks have run (30/31),
@@ -109,7 +114,7 @@ request.
 ## What I'd do next
 (The exec version, with metrics, rollout gates and regulatory mapping, is in [PRODUCT_MEMO.md](PRODUCT_MEMO.md).)
 
-1. Run the approval-card study in [USER_RESEARCH_PLAN.md](USER_RESEARCH_PLAN.md), after discovery calls.
+1. Run the usability study ([USER_RESEARCH_PLAN.md](USER_RESEARCH_PLAN.md)), then the approval-card experiment ([EXPERIMENT_DESIGN.md](EXPERIMENT_DESIGN.md)).
 2. Learned mandates: suggest an auto limit from the user's own history, then use the frontier
    chart to show the trade-off of each limit.
 3. Real rails: Shopify UCP, the Swiggy MCP, and Razorpay with live mandates (UPI Reserve Pay).

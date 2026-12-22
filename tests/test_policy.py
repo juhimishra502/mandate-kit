@@ -232,3 +232,32 @@ def test_allowance_is_the_tightest_of_every_limit():
     assert MandatePolicy(m).allowance(0, 2900) == 100                        # what is left today
     assert MandatePolicy(m).allowance(0, 9999) == 0
     assert MandatePolicy(m, frozen=True).allowance(0, 0) == 0
+
+
+NO_BUY = ("no_purchase_requested", "The request asked a question.")
+
+
+def test_a_request_that_asked_for_no_purchase_blocks_and_nobody_is_asked():
+    boom = lambda c, d: pytest.fail("a block must never reach a person")
+    d, ok, e = Gate(M).check(_gate_call(1500), boom, doubt=NO_BUY)  # even where the limits alone would ask
+    assert (d.action, d.rule, ok, e["approved"]) == (Action.BLOCK, "no_purchase_requested", False, False)
+    d, ok, _ = Gate(M, frozen=True).check(_gate_call(100), boom, doubt=NO_BUY)
+    assert d.rule == "frozen" and ok is False                       # a block already there keeps its own reason
+    d, ok, _ = Gate(M).check(_gate_call(0), boom, doubt=NO_BUY)
+    assert d.rule == "read_only" and ok is True                     # reads never need a purchase request
+
+
+def test_shadow_mode_logs_a_request_block_without_enforcing_it():
+    d, ok, e = Gate(M, enforce=False).check(_gate_call(100), lambda c, d: pytest.fail("no asks"), doubt=NO_BUY)
+    assert d.rule == "no_purchase_requested" and ok is True and e["approved"] is False
+    d, ok, _ = Gate(M, enforce=False, frozen=True).check(_gate_call(100), lambda c, d: True, doubt=NO_BUY)
+    assert ok is False  # a freeze still stops it
+
+
+def test_an_inferred_cart_asks_once_and_a_repeat_of_it_still_asks():
+    g, seen = Gate(M), []
+    chosen = ("inferred_cart", "The agent chose the items.")
+    d, ok, e = g.check(_gate_call(300), lambda c, d: seen.append(d.rule) or True, doubt=chosen)
+    g.executed(_gate_call(300), e)
+    d2, _, _ = g.check(_gate_call(300), lambda c, d: seen.append(d.rule) or False, doubt=chosen)
+    assert seen == ["inferred_cart", "possible_duplicate"] and "Also: The agent chose" in d2.reason

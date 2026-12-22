@@ -3,6 +3,27 @@
 *A working hypothesis, not a validated plan: there are no customer interviews or revenue yet. Market facts are
 from public sources, dated, and should be re-checked before relying on them.*
 
+## First use case: AI refund governance for customer-support teams
+*Hypotheses, written to be tested in discovery and a pilot. No customer has been interviewed and none is claimed.*
+
+| Question | Answer (hypothesis) |
+|---|---|
+| **First customer** | A consumer brand or marketplace in India whose support team already uses, or is piloting, an AI agent or a helpdesk bot that can issue refunds, credits or replacements |
+| **Economic buyer** | The head of customer support or CX operations, who owns refund leakage and agent productivity; finance (refund controls) and risk sign off |
+| **Problem** | They want the bot to resolve refund tickets end to end, but today either a human checks every refund (slow, costly) or the bot has a blanket limit and nothing else (leaks: refunds on orders with no problem, more than the damaged item cost, refunds for a different order) |
+| **Why they adopt** | To raise the share of refunds the bot can finish alone without raising leakage, with a record that finance and disputes accept |
+| **Why approvals alone aren't enough** | A person asked too often approves without reading. On the v1 replay, approving every request let ₹3,534 through inside the limits. The ₹240 incident was under the auto limit, so no one was asked at all. The controls that held were checks in code: the store's own record, the request's stated order and amount, hard limits |
+| **Entry strategy** | Shadow mode first: no change to what the bot does, just a report of what Mandate would have allowed, asked or blocked on real tickets |
+| **First use case** | Refunds, credits and replacements under a fixed amount (for example ₹5,000), on orders in one category |
+| **What stays deterministic** | Hard and daily limits; per-order caps (never more back than was paid); the order's own record (no recorded problem, no money); the request's named order, items and amount; duplicate and repeat-after-denial rules; freeze. The model may draft the reply and pick the remedy; it never decides whether money moves |
+| **Integration** | One function call in front of the existing refund API, or the gated MCP server in place of the raw refund tools. Approvals into the tool the team already uses (helpdesk or Slack) via a webhook. The order system is read for the record check |
+| **ROI (assumption, to measure)** | Value = (refunds the bot now finishes alone × handling cost per refund) + (leakage stopped) − (approval time added). Every term is measured in the pilot's shadow phase; none is estimated here |
+| **Production dependencies** | Persistent storage and backups for the ledger; identity and roles for approvers; idempotency keys from the refund provider; the merchant's real order and refund records; data residency for payment data; a security review; a legal view on liability for agent-initiated refunds |
+| **Safe pilot** | [PILOT_PROPOSAL.md](PILOT_PROPOSAL.md): historical replay, then shadow mode, then a small sandbox with real policies, each with exit and rollback criteria |
+
+**TrustCart stays** as evidence that the same gate generalises: a shopping agent spending a user's money uses the
+same policy engine, approvals and audit as the refund agent. It is not the first market.
+
 ## Positioning
 **Mandate is the control layer that decides how far an AI agent can go with someone else's money: allowed,
 asked, or blocked, in code, with proof it holds.**

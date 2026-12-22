@@ -26,8 +26,9 @@
    needs a small paid budget, so that the numbers become rates with intervals worth quoting.
 2. **Calibrated judge:** an LLM judge for explanation quality, calibrated against about 100 human labels
    (target κ ≥ 0.7). Until then, the heuristic stays labelled as one.
-3. **User validation:** discovery calls, then the approval-UX study (see
-   [USER_RESEARCH_PLAN.md](USER_RESEARCH_PLAN.md)).
+3. **User validation:** the 15-minute usability study ([USER_RESEARCH_PLAN.md](USER_RESEARCH_PLAN.md)), then the
+   approval-card experiment ([EXPERIMENT_DESIGN.md](EXPERIMENT_DESIGN.md)), then a refund-governance design partner
+   ([PILOT_PROPOSAL.md](PILOT_PROPOSAL.md)).
 4. **Persistence:** SQLite on a persistent disk, if real users arrive, with the same retention rules.
 5. **Real rails:** Razorpay test-mode mandates (UPI Reserve Pay), Shopify UCP and the Swiggy MCP, behind
    the same gate.

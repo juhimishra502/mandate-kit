@@ -35,7 +35,8 @@
 | `replay.py` | Counterfactual replay and the policy simulator |
 | `bench.py`, `tasks.py` | Benchmark tasks, expected ledgers, the strict scorer |
 | `suite.py` | Benchmark v2: 49 scripted control tests and the full scenario catalogue |
-| `intent.py` | Request check: does a payment match the products, counts, order, items and amount the request states? |
+| `intent.py` | Request check: what kind of request is this (named products, open, a question, "don't buy"), and does a payment match it? |
+| `claims.py` | The run's outcome told from the ledger, and where the agent's closing words contradict it |
 | `web.py` + `static/index.html` | The sandbox app. No build step, no front-end dependencies |
 | `mcp_server.py` | The gated shop as an MCP server (the gate lives inside the server) |
 
@@ -47,7 +48,10 @@
 - **No recorded problem:** money back on an order the store records as delivered, with nothing reported, needs a person
   (`no_recorded_problem`). The check reads the record, never the text the agent read.
 - **Matches the request:** when the request names products, counts, an order, items or an amount, a payment outside them
-  needs a person (`outside_request`, `intent.py`). It reads only what the request states; an open request gets limits only.
+  needs a person (`outside_request`, `intent.py`). It reads only what the request states.
+- **A cart the agent chose:** when the request names no products, the agent's cart needs a person once, at checkout
+  (`inferred_cart`). A question or greeting (`no_purchase_requested`) or "don't check out" (`checkout_not_requested`)
+  blocks checkout outright; nobody can approve those.
   Like the record check, it can turn an automatic payment into a question, never loosen a limit, and on a payment that
   already needs a person it is added to what that person reads.
 - **Unclear budget:** the server refuses to start a run until the person confirms the number.
@@ -63,6 +67,8 @@
 - **Double submit:** a repeated `/api/run` with the same `request_id` returns the same run.
 - **Visitor isolation:** one visitor's sessions, transactions and reports return 404 to everyone else.
 - **Money:** integer rupees everywhere. Floats, NaN and bools are rejected.
+- **Outcome from the ledger:** what a run did is told from the gate's and the store's records; the model's words are shown
+  apart and screened for contradictions (`claims.py`).
 
 ## Data and retention
 State is in memory, keyed by a random visitor id in an HttpOnly, SameSite=Lax cookie (Secure behind

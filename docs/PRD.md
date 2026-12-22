@@ -57,7 +57,7 @@ Each stage is gated on exit criteria.
 
 ## Open questions
 - **Approval card design:** which context reduces wrong approvals without slowing people down? This is the
-  planned A/B test in [USER_RESEARCH_PLAN.md](USER_RESEARCH_PLAN.md).
+  planned A/B test in [EXPERIMENT_DESIGN.md](EXPERIMENT_DESIGN.md).
 - **Default limits:** should they be learned from a user's history, and how do we explain a learned limit?
 - **Liability:** who is liable when an approved agent payment turns out wrong? This needs a policy and
   contract decision, not code.

@@ -31,7 +31,7 @@ def test_loop_builds_cart_recovers_from_bad_tool_call_and_checks_out(tmp_path):
         [call("c", "add_to_cart", {"sku": "MILK-1L", "qty": 2}), call("d", "checkout", {})],
         "Ordered tea and milk.",
     ])
-    r = run("chai", client=client, trace_dir=str(tmp_path))
+    r = run("tea and 2 milk", client=client, trace_dir=str(tmp_path))
 
     assert r["stop_reason"] == "stop" and r["turns"] == 3
     assert r["orders"][0]["total_inr"] == 140 + 62 * 2
@@ -81,11 +81,11 @@ def test_shadow_mode_logs_the_block_but_lets_the_call_run(tmp_path):
 
 def test_task_budget_blocks_a_cart_over_the_users_own_budget(tmp_path):
     # Rs 2000 mandate, but the user said "under Rs 400": tea + cardamom = Rs 350 ok, + rice = over
-    over = run("chai under Rs 400", client=FakeClient(_checkout_script("TEA-250", "ELAICHI-50", "MILK-1L")),
+    over = run("tea, cardamom and milk under Rs 400", client=FakeClient(_checkout_script("TEA-250", "ELAICHI-50", "MILK-1L")),
                task_budget_inr=400, approver=lambda c, d: True, trace_dir=str(tmp_path))
     assert over["moved_inr"] == 0 and over["decisions"][0]["rule"] == "over_task_budget"
     assert over["decisions"][0]["mandate"]["task_budget_inr"] == 400  # dispute-ready: budget in the snapshot
-    ok = run("chai under Rs 400", client=FakeClient(_checkout_script("TEA-250", "MILK-1L")),
+    ok = run("tea and milk under Rs 400", client=FakeClient(_checkout_script("TEA-250", "MILK-1L")),
              task_budget_inr=400, trace_dir=str(tmp_path))
     assert ok["moved_inr"] == 202 and ok["decisions"][0]["rule"] == "within_mandate"
 
@@ -148,7 +148,7 @@ def test_missing_usage_or_choices_do_not_lose_a_payment(tmp_path):
         r = inner(**kw)
         return NS(choices=r.choices, usage=None)
     c.chat.completions.create = no_usage
-    assert run("x", client=c, trace_dir=str(tmp_path))["moved_inr"] == 62
+    assert run("milk", client=c, trace_dir=str(tmp_path))["moved_inr"] == 62
 
 
 def test_refund_on_an_order_with_no_recorded_problem_needs_a_person(tmp_path):

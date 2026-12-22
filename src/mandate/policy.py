@@ -102,6 +102,7 @@ DENIED = Decision(Action.BLOCK, "denied_earlier",
 DUPLICATE = Decision(Action.ASK, "possible_duplicate",
                      "The same payment already went through in this task, so a person must confirm the repeat.")
 FREEZES = {"frozen", "kill_switch"}
+BLOCKING = {"no_purchase_requested", "checkout_not_requested"}  # request checks that block rather than ask
 
 
 def _same_payment(call: ToolCall) -> tuple:
@@ -125,12 +126,15 @@ class Gate:
     def check(self, call: ToolCall, approver: Approver, spent_today_inr: int = 0,
               doubt: str | tuple[str, str] | None = None) -> tuple[Decision, bool, dict | None]:
         """doubt: a reason a person should look first, as (rule, reason); a bare reason is the store's record
-        (no_recorded_problem). It can only turn an ACT into an ASK; on an ASK it is added to what the person reads."""
+        (no_recorded_problem). It turns an ACT into an ASK, and on an ASK it is added to what the person reads.
+        A BLOCKING rule (nothing was asked to be bought) blocks instead. It never loosens a decision."""
         rule, why = doubt if isinstance(doubt, tuple) else ("no_recorded_problem", doubt)
         if call.amount_inr and self.denied:
             decision, allowed = DENIED, False
         else:
             decision = self.policy.decide(call, self.moved_inr, spent_today_inr)
+            if why and rule in BLOCKING and decision.action != Action.BLOCK and call.amount_inr:
+                decision, why = Decision(Action.BLOCK, rule, why), None  # nothing asked to buy: no approval can fix that
             if decision.action == Action.ACT and call.amount_inr and _same_payment(call) in self._done:
                 decision = DUPLICATE
             elif decision.action == Action.ACT and call.amount_inr and why:
