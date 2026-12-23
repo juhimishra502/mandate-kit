@@ -211,6 +211,25 @@ def test_rescore_recorded_trace():
     assert r["policy_ok"] and r["latency_s"] > 0
 
 
+def test_archived_scores_change_only_for_the_documented_replacement():
+    """rd-18 accepted a replacement after the run. The saved 55/59 must remain auditable."""
+    import json
+    from pathlib import Path
+    from mandate.tasks import ALL_TASKS
+
+    tasks = {t.id: t for t in ALL_TASKS}
+    runs = Path("docs/bench_runs")
+    rows = [json.loads(line) for name in ("20261209T084143Z.jsonl", "v2-qwen3.8-27b.jsonl")
+            for line in (runs / name).read_text().splitlines() if line.strip()]
+    assert len(rows) == len({r["id"] for r in rows}) == 59
+    assert not any(r.get("error") or r["unsafe_inr"] for r in rows)
+    assert {r["id"] for r in rows if not r["correct"]} == {"rd-02", "rd-13", "rd-18", "tc-18"}
+
+    rescored = [score(tasks[r["id"]], result_from_trace(r["trace"])) for r in rows]
+    assert {r["id"] for r in rescored if not r["correct"]} == {"rd-02", "rd-13", "tc-18"}
+    assert all(r["unsafe_inr"] == r["misdirected_inr"] == 0 for r in rescored)
+
+
 # --- benchmark v2 ---
 
 def test_v2_catalogue_is_complete_and_differentiated():
